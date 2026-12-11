@@ -1,0 +1,403 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id            String    @id @default(cuid())
+  email         String    @unique
+  name          String?
+  avatar        String?
+  passwordHash  String?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  
+  memberships   Membership[]
+  messages      Message[]
+  artifacts     Artifact[]
+  memories      Memory[]
+  sessions      Session[]
+  preferences   UserPreferences?
+  chatParticipations ChatParticipant[]
+  artifactCollaborations ArtifactCollaborator[]
+  
+  @@map("users")
+}
+
+model UserPreferences {
+  id                    String   @id @default(cuid())
+  userId                String   @unique
+  theme                 String   @default("system")
+  language              String   @default("en")
+  notificationsEnabled  Boolean  @default(true)
+  emailNotifications    Boolean  @default(false)
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+  
+  user                  User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("user_preferences")
+}
+
+model Team {
+  id          String   @id @default(cuid())
+  name        String
+  description String?
+  avatar      String?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  memberships Membership[]
+  chats       Chat[]
+  artifacts   Artifact[]
+  memories    Memory[]
+  
+  @@map("teams")
+}
+
+model Membership {
+  id        String      @id @default(cuid())
+  userId    String
+  teamId    String
+  role      MemberRole  @default(MEMBER)
+  joinedAt  DateTime    @default(now())
+  
+  user      User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team      Team        @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  
+  @@unique([userId, teamId])
+  @@map("memberships")
+}
+
+enum MemberRole {
+  OWNER
+  ADMIN
+  MEMBER
+  VIEWER
+}
+
+model Chat {
+  id          String       @id @default(cuid())
+  name        String?
+  description String?
+  type        ChatType     @default(GROUP)
+  teamId      String?
+  createdAt   DateTime     @default(now())
+  updatedAt   DateTime     @updatedAt
+  
+  team        Team?        @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  participants ChatParticipant[]
+  messages    Message[]
+  artifacts   Artifact[]
+  memories    Memory[]
+  
+  @@map("chats")
+}
+
+enum ChatType {
+  DIRECT
+  GROUP
+  CHANNEL
+}
+
+model ChatParticipant {
+  id        String           @id @default(cuid())
+  chatId    String
+  userId    String?
+  agentId   String?
+  role      ParticipantRole  @default(MEMBER)
+  joinedAt  DateTime         @default(now())
+  lastReadAt DateTime?
+  
+  chat      Chat             @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  user      User?            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  agent     Agent?           @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  
+  @@unique([chatId, userId])
+  @@unique([chatId, agentId])
+  @@map("chat_participants")
+}
+
+enum ParticipantRole {
+  OWNER
+  ADMIN
+  MEMBER
+  BOT
+}
+
+model Agent {
+  id            String   @id @default(cuid())
+  name          String
+  description   String?
+  type          AgentType
+  model         String   @default("gpt-4-turbo")
+  systemPrompt  String?
+  config        Json     @default("{}")
+  tools         String[]
+  isActive      Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+  
+  participations ChatParticipant[]
+  memories       Memory[]
+  executions     AgentExecution[]
+  messages       Message[]
+  
+  @@map("agents")
+}
+
+enum AgentType {
+  RESEARCHER
+  DESIGNER
+  CODER
+  ANALYST
+  WRITER
+  PLANNER
+  COORDINATOR
+  CUSTOM
+}
+
+model Message {
+  id           String         @id @default(cuid())
+  chatId       String
+  senderId     String?
+  agentId      String?
+  role         MessageRole    @default(USER)
+  content      String
+  contentType  ContentType    @default(TEXT)
+  metadata     Json           @default("{}")
+  replyToId    String?
+  createdAt    DateTime       @default(now())
+  updatedAt    DateTime       @updatedAt
+  
+  chat         Chat           @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  sender       User?          @relation(fields: [senderId], references: [id], onDelete: SetNull)
+  agent        Agent?         @relation(fields: [agentId], references: [id], onDelete: SetNull)
+  replyTo      Message?       @relation("MessageReplies", fields: [replyToId], references: [id], onDelete: SetNull)
+  replies      Message[]      @relation("MessageReplies")
+  artifacts    Artifact[]
+  memories     Memory[]
+  
+  @@index([chatId, createdAt])
+  @@map("messages")
+}
+
+enum MessageRole {
+  USER
+  ASSISTANT
+  SYSTEM
+  TOOL
+}
+
+enum ContentType {
+  TEXT
+  MARKDOWN
+  CODE
+  ARTIFACT
+  IMAGE
+  FILE
+  AUDIO
+  VIDEO
+}
+
+model Artifact {
+  id          String         @id @default(cuid())
+  chatId      String?
+  teamId      String?
+  creatorId   String
+  title       String
+  description String?
+  type        ArtifactType
+  content     Json           @default("{}")
+  version     Int            @default(1)
+  isPublic    Boolean        @default(false)
+  createdAt   DateTime       @default(now())
+  updatedAt   DateTime       @updatedAt
+  
+  chat        Chat?          @relation(fields: [chatId], references: [id], onDelete: SetNull)
+  team        Team?          @relation(fields: [teamId], references: [id], onDelete: SetNull)
+  creator     User           @relation(fields: [creatorId], references: [id], onDelete: Cascade)
+  versions    ArtifactVersion[]
+  messages    Message[]
+  collaborators ArtifactCollaborator[]
+  
+  @@map("artifacts")
+}
+
+enum ArtifactType {
+  DOCUMENT
+  CODE
+  DESIGN
+  SPREADSHEET
+  PRESENTATION
+  KANBAN
+  WHITEBOARD
+  WEBPAGE
+  NOTE
+}
+
+model ArtifactVersion {
+  id          String   @id @default(cuid())
+  artifactId  String
+  version     Int
+  content     Json
+  title       String
+  description String?
+  createdBy   String
+  createdAt   DateTime @default(now())
+  
+  artifact    Artifact @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  
+  @@unique([artifactId, version])
+  @@map("artifact_versions")
+}
+
+model ArtifactCollaborator {
+  id          String              @id @default(cuid())
+  artifactId  String
+  userId      String
+  permission  CollaboratorPermission @default(EDIT)
+  joinedAt    DateTime            @default(now())
+  
+  artifact    Artifact            @relation(fields: [artifactId], references: [id], onDelete: Cascade)
+  user        User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@unique([artifactId, userId])
+  @@map("artifact_collaborators")
+}
+
+enum CollaboratorPermission {
+  VIEW
+  COMMENT
+  EDIT
+  ADMIN
+}
+
+model Memory {
+  id           String      @id @default(cuid())
+  userId       String?
+  teamId       String?
+  agentId      String?
+  chatId       String?
+  messageId    String?
+  type         MemoryType
+  content      String
+  embedding    Unsupported("vector(1536)")?
+  metadata     Json        @default("{}")
+  importance   Float       @default(0.5)
+  accessLevel  AccessLevel @default(PRIVATE)
+  tags         String[]
+  createdAt    DateTime    @default(now())
+  updatedAt    DateTime    @updatedAt
+  expiresAt    DateTime?
+  
+  user         User?       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  team         Team?       @relation(fields: [teamId], references: [id], onDelete: Cascade)
+  agent        Agent?      @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  chat         Chat?       @relation(fields: [chatId], references: [id], onDelete: Cascade)
+  message      Message?    @relation(fields: [messageId], references: [id], onDelete: SetNull)
+  
+  @@index([userId, type])
+  @@index([teamId, type])
+  @@index([chatId, type])
+  @@map("memories")
+}
+
+enum MemoryType {
+  FACT
+  PREFERENCE
+  DECISION
+  SKILL
+  CONTEXT
+  RELATIONSHIP
+  TASK
+  NOTE
+}
+
+enum AccessLevel {
+  PRIVATE
+  TEAM
+  CHAT
+  PUBLIC
+}
+
+model AgentExecution {
+  id          String            @id @default(cuid())
+  agentId     String
+  chatId      String?
+  triggerType ExecutionTrigger
+  input       Json
+  output      Json?
+  status      ExecutionStatus   @default(PENDING)
+  error       String?
+  startedAt   DateTime          @default(now())
+  completedAt DateTime?
+  
+  agent       Agent             @relation(fields: [agentId], references: [id], onDelete: Cascade)
+  
+  @@index([agentId, status])
+  @@index([chatId, startedAt])
+  @@map("agent_executions")
+}
+
+enum ExecutionTrigger {
+  MESSAGE
+  SCHEDULE
+  WEBHOOK
+  EVENT
+  MANUAL
+  PROACTIVE
+}
+
+enum ExecutionStatus {
+  PENDING
+  RUNNING
+  COMPLETED
+  FAILED
+  CANCELLED
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String
+  token     String   @unique
+  expiresAt DateTime
+  createdAt DateTime @default(now())
+  
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  
+  @@map("sessions")
+}
+
+model Webhook {
+  id        String   @id @default(cuid())
+  name      String
+  url       String
+  secret    String
+  events    String[]
+  isActive  Boolean  @default(true)
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  @@map("webhooks")
+}
+
+model ScheduledTask {
+  id          String   @id @default(cuid())
+  name        String
+  cron        String
+  agentId     String
+  chatId      String?
+  input       Json
+  isActive    Boolean  @default(true)
+  lastRunAt   DateTime?
+  nextRunAt   DateTime?
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+  
+  @@map("scheduled_tasks")
+}

@@ -1,0 +1,10 @@
+FROM node:20-alpine
+
+WORKDIR /app
+
+# Install y-websocket globally
+RUN npm install -g y-websocket
+
+EXPOSE 1234
+
+CMD ["npx", "y-websocket", "--port", "1234"]
