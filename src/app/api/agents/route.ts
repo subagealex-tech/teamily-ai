@@ -19,6 +19,7 @@ export async function GET(request: NextRequest) {
         ...(type && { type: type as any }),
         ...(isActive !== null && { isActive: isActive === 'true' }),
       },
+      include: { _count: { select: { executions: true, messages: true, participations: true } } },
       orderBy: { createdAt: 'desc' },
     });
 

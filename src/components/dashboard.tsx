@@ -242,6 +242,23 @@ export function Dashboard() {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
+  const [refreshKey, setRefreshKey] = useState(0);
+
+  useEffect(() => {
+    const onNavigate = (e: Event) => {
+      const detail = (e as CustomEvent).detail || {};
+      if (detail.view) setActiveView(detail.view as any);
+      if (detail.view === 'chats' && detail.targetId) setSelectedChatId(detail.targetId);
+      if (detail.view === 'artifacts' && detail.targetId) setSelectedArtifactId(detail.targetId);
+    };
+    const onRefresh = () => setRefreshKey(k => k + 1);
+    window.addEventListener('teamily:navigate', onNavigate);
+    window.addEventListener('teamily:refresh', onRefresh);
+    return () => {
+      window.removeEventListener('teamily:navigate', onNavigate);
+      window.removeEventListener('teamily:refresh', onRefresh);
+    };
+  }, []);
 
   const navigation = [
     { id: 'dashboard', label: 'Dashboard', icon: Icons.Home, count: 0 },
@@ -303,22 +320,20 @@ export function Dashboard() {
             </div>
           )}
           {activeView === 'chats' && (
-            <ChatView
-              selectedChatId={selectedChatId}
-              onSelectChat={setSelectedChatId}
-            />
+            <ChatView key={`chat-${refreshKey}`} selectedChatId={selectedChatId} onSelectChat={setSelectedChatId} />
           )}
-          {activeView === 'skills' && <SkillsView />}
+          {activeView === 'skills' && <SkillsView key={`skills-${refreshKey}`} />}
           {activeView === 'artifacts' && (
             <ArtifactStudioView
+              key={`artifact-${refreshKey}`}
               selectedArtifactId={selectedArtifactId}
               onSelectArtifact={setSelectedArtifactId}
             />
           )}
-          {activeView === 'agents' && <AgentsView />}
-          {activeView === 'brain' && <SecondBrain />}
-          {activeView === 'teams' && <TeamsView />}
-          {activeView === 'settings' && <SettingsView />}
+          {activeView === 'agents' && <AgentsView key={`agents-${refreshKey}`} />}
+          {activeView === 'brain' && <SecondBrain key={`brain-${refreshKey}`} />}
+          {activeView === 'teams' && <TeamsView key={`teams-${refreshKey}`} />}
+          {activeView === 'settings' && <SettingsView key={`settings-${refreshKey}`} />}
         </div>
       </main>
     </div>

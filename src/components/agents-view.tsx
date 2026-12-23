@@ -120,7 +120,10 @@ export function AgentsView() {
     try {
       const res = await fetch('/api/agents/execute', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-ai-model': localStorage.getItem('teamily_default_model') || '',
+        },
         body: JSON.stringify({ agentId: runAgent.id, message: runMessage }),
       });
       const data = await res.json();

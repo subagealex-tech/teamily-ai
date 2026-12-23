@@ -7,7 +7,7 @@ import { signOut } from 'next-auth/react';
 type Tab = 'profile' | 'preferences' | 'api' | 'ai' | 'system';
 
 const FREE_AI_PROVIDERS = [
-  { id: 'groq', name: 'Groq', description: 'Ultra-fast inference', free: true, keyPlaceholder: 'gsk_...', models: ['llama-3.1-70b-versatile', 'llama-3.1-8b-instant', 'mixtral-8x7b-32768', 'gemma2-9b-it'], speed: 'Very Fast', context: '32K-128K', docs: 'https://console.groq.com' },
+  { id: 'groq', name: 'Groq', description: 'Ultra-fast inference', free: true, keyPlaceholder: 'gsk_...', models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'llama-3.3-70b-versatile'], speed: 'Very Fast', context: '32K-128K', docs: 'https://console.groq.com' },
   { id: 'huggingface', name: 'Hugging Face', description: 'Open source models', free: true, keyPlaceholder: 'hf_...', models: ['meta-llama/Llama-3.1-8B-Instruct', 'mistralai/Mistral-7B-Instruct-v0.3', 'microsoft/Phi-3-mini-4k-instruct'], speed: 'Medium', context: '4K-8K', docs: 'https://huggingface.co/settings/tokens' },
   { id: 'openrouter', name: 'OpenRouter', description: 'Multiple providers', free: true, keyPlaceholder: 'sk-or-...', models: ['meta-llama/llama-3.1-8b-instruct:free', 'google/gemma-2-9b-it:free', 'mistralai/mistral-7b-instruct:free', 'microsoft/phi-3-mini-128k-instruct:free'], speed: 'Fast', context: '8K-128K', docs: 'https://openrouter.ai' },
   { id: 'together', name: 'Together AI', description: 'Open models', free: true, keyPlaceholder: '...', models: ['meta-llama/Llama-3-70b-chat-hf', 'mistralai/Mixtral-8x7B-Instruct-v0.1', 'Qwen/Qwen2-72B-Instruct'], speed: 'Fast', context: '32K', docs: 'https://api.together.ai' },
@@ -377,7 +377,7 @@ export function SettingsView() {
                   </div>
                 </div>
                 <button onClick={saveAIDefaults} className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90">Save Defaults</button>
-                <p className="text-xs text-muted-foreground">Defaults are stored locally for now and can be used by agent/chat features.</p>
+                <p className="text-xs text-muted-foreground">Defaults are passed to agent/chat runs. Available models are auto-discovered from your provider, so removed models are skipped automatically.</p>
               </div>
 
               <p className="text-sm text-muted-foreground">Configure AI providers. Free providers are marked with a badge.</p>

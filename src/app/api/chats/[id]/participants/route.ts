@@ -79,7 +79,7 @@ export async function POST(
         if (!existing) {
           const created = await prisma.chatParticipant.create({
             data: { chatId: id, userId, role: 'MEMBER' },
-            include: { user: true },
+            include: { user: { select: { id: true, name: true, avatar: true, email: true } } },
           });
           newParticipants.push(created);
         }
@@ -92,7 +92,7 @@ export async function POST(
         if (!existing) {
           const created = await prisma.chatParticipant.create({
             data: { chatId: id, agentId, role: 'BOT' },
-            include: { agent: true },
+            include: { agent: { select: { id: true, name: true, type: true } } },
           });
           newParticipants.push(created);
         }

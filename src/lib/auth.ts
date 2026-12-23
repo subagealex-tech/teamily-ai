@@ -64,11 +64,29 @@ export async function clearAuthCookie() {
 }
 
 export async function getCurrentUser() {
-  const session = await getSession();
-  if (!session) return null;
+  // Support both the custom JWT cookie and NextAuth sessions (used by /auth/signin).
+  let userId: string | undefined;
+  let email: string | undefined;
 
-  const user = await prisma.user.findUnique({
-    where: { id: session.userId },
+  const session = await getSession();
+  if (session) {
+    userId = session.userId;
+    email = session.email;
+  } else {
+    try {
+      const { auth } = await import('./auth/nextauth');
+      const nextAuthSession = await auth();
+      userId = (nextAuthSession?.user as any)?.id;
+      email = nextAuthSession?.user?.email || undefined;
+    } catch {
+      // NextAuth session unavailable
+    }
+  }
+
+  if (!userId && !email) return null;
+
+  return prisma.user.findFirst({
+    where: userId ? { id: userId } : { email: email! },
     select: {
       id: true,
       email: true,
@@ -78,8 +96,6 @@ export async function getCurrentUser() {
       createdAt: true,
     },
   });
-
-  return user;
 }
 
 export async function requireAuth() {

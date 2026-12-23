@@ -72,7 +72,10 @@ export async function POST(request: NextRequest) {
         },
         include: {
           participants: {
-            include: { user: true, agent: true },
+            include: {
+              user: { select: { id: true, name: true, avatar: true, email: true } },
+              agent: { select: { id: true, name: true, type: true } },
+            },
           },
         },
       });
@@ -98,7 +101,10 @@ export async function POST(request: NextRequest) {
       },
       include: {
         participants: {
-          include: { user: true, agent: true },
+          include: {
+            user: { select: { id: true, name: true, avatar: true, email: true } },
+            agent: { select: { id: true, name: true, type: true } },
+          },
         },
       },
     });

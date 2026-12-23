@@ -117,6 +117,9 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
   const [input, setInput] = useState('');
   const [messageSearch, setMessageSearch] = useState('');
   const [showFutures, setShowFutures] = useState(false);
+  const [availableAgents, setAvailableAgents] = useState<any[]>([]);
+  const [selectedAgentId, setSelectedAgentId] = useState('');
+  const [showAddAgent, setShowAddAgent] = useState(false);
 
   const createNewChat = async () => {
     if (!newChatName.trim()) return;
@@ -124,7 +127,11 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
       const res = await fetch('/api/chats', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name: newChatName, type: 'GROUP' }),
+        body: JSON.stringify({
+          name: newChatName,
+          type: 'GROUP',
+          agentIds: selectedAgentId ? [selectedAgentId] : availableAgents[0] ? [availableAgents[0].id] : [],
+        }),
       });
       if (res.ok) {
         const chat = await res.json();
@@ -167,30 +174,19 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLTextAreaElement>(null);
 
-  const [chats, setChats] = useState([
-    { id: '1', name: 'Project Alpha', type: 'GROUP', lastMessage: 'Working on the new feature...', updatedAt: '2h ago', unread: 3, participants: ['John', 'Sarah', 'Agent Researcher', 'Agent Coder'] },
-    { id: '2', name: 'Design Review', type: 'GROUP', lastMessage: 'Please review the mockups', updatedAt: '5h ago', unread: 0, participants: ['Mike', 'Agent Designer'] },
-    { id: '3', name: 'Sarah Johnson', type: 'DIRECT', lastMessage: 'Thanks for the update!', updatedAt: '1d ago', unread: 1, participants: ['Sarah'] },
-    { id: '4', name: 'Marketing Team', type: 'CHANNEL', lastMessage: 'Campaign launched successfully', updatedAt: '3d ago', unread: 0, participants: ['Team'] },
-  ]);
-
-  const mockMessages: Record<string, Message[]> = {
-    '1': [
-      { id: '1', chatId: '1', senderId: 'user1', role: 'USER', content: 'Let\'s start working on the new authentication feature', contentType: 'TEXT', metadata: {}, createdAt: '2024-01-15T10:00:00Z', sender: { id: 'user1', name: 'John' } },
-      { id: '2', chatId: '1', agentId: 'agent1', role: 'ASSISTANT', content: 'I\'ll help you design the authentication system. Let me research best practices first.', contentType: 'TEXT', metadata: {}, createdAt: '2024-01-15T10:01:00Z', agent: { id: 'agent1', name: 'Researcher', type: 'RESEARCHER' } },
-      { id: '3', chatId: '1', senderId: 'user2', role: 'USER', content: 'We should use JWT with refresh tokens for better security', contentType: 'TEXT', metadata: {}, createdAt: '2024-01-15T10:02:00Z', sender: { id: 'user2', name: 'Sarah' } },
-      { id: '4', chatId: '1', agentId: 'agent2', role: 'ASSISTANT', content: 'Good point! I\'ll create a secure implementation with access/refresh tokens, proper storage, and rotation.', contentType: 'TEXT', metadata: {}, createdAt: '2024-01-15T10:03:00Z', agent: { id: 'agent2', name: 'Coder', type: 'CODER' } },
-    ],
-  };
+  const [chats, setChats] = useState<any[]>([]);;
 
   useEffect(() => {
-    // Load chats from API (best effort)
+    // Load agents and chats from API (best effort)
     (async () => {
+      fetch('/api/agents').then(r => r.ok ? r.json() : []).then(d => {
+        if (Array.isArray(d)) setAvailableAgents(d.filter((a: any) => a.isActive !== false));
+      }).catch(() => {});
       try {
         const res = await fetch('/api/chats');
         if (!res.ok) return;
         const data = await res.json();
-        if (Array.isArray(data) && data.length > 0) {
+        if (Array.isArray(data)) {
           const mapped = data.map((c: any) => ({
             id: c.id,
             name: c.name || 'Untitled chat',
@@ -202,7 +198,7 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
             agentIds: (c.participants || []).filter((p: any) => p.agentId).map((p: any) => p.agentId),
           }));
           setChats(mapped);
-          if (!selectedChatId) onSelectChat(mapped[0].id);
+          if (!selectedChatId && mapped.length > 0) onSelectChat(mapped[0].id);
         }
       } catch {
         // keep mock chats
@@ -215,7 +211,7 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
     (async () => {
       try {
         const res = await fetch(`/api/chats/${selectedChatId}/messages`);
-        if (!res.ok) { setMessages(mockMessages[selectedChatId] || []); return; }
+        if (!res.ok) { setMessages([]); return; }
         const data = await res.json();
         const msgs = (data.messages || []).map((m: any) => ({
           id: m.id,
@@ -232,7 +228,7 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
         }));
         setMessages(msgs);
       } catch {
-        setMessages(mockMessages[selectedChatId] || []);
+        setMessages([]);
       }
     })();
     scrollToBottom();
@@ -282,7 +278,10 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
       if (agentId) {
         const res = await fetch('/api/agents/execute', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'x-ai-model': localStorage.getItem('teamily_default_model') || '',
+          },
           body: JSON.stringify({ agentId, message: content, chatId: selectedChatId, stream: true }),
         });
 
@@ -439,10 +438,21 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
                 value={newChatName}
                 onChange={e => setNewChatName(e.target.value)}
                 placeholder="Chat name..."
-                className="w-full px-4 py-2.5 border border-input rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-ring mb-4"
+                className="w-full px-4 py-2.5 border border-input rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-ring mb-3"
                 onKeyDown={e => e.key === 'Enter' && createNewChat()}
                 autoFocus
               />
+              <label className="block text-xs font-medium text-muted-foreground mb-1">AI Agent in this chat</label>
+              <select
+                value={selectedAgentId}
+                onChange={e => setSelectedAgentId(e.target.value)}
+                className="w-full px-4 py-2.5 border border-input rounded-xl bg-background text-sm mb-4"
+              >
+                <option value="">Auto-select first available agent</option>
+                {availableAgents.map((a: any) => (
+                  <option key={a.id} value={a.id}>{a.name} ({a.type})</option>
+                ))}
+              </select>
               <div className="flex gap-2 justify-end">
                 <button onClick={() => { setShowNewChat(false); setNewChatName(''); }} className="px-4 py-2 rounded-xl border hover:bg-accent transition-colors">Cancel</button>
                 <button onClick={createNewChat} disabled={!newChatName.trim()} className="px-4 py-2 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-colors disabled:opacity-50">Create</button>
@@ -455,6 +465,25 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
   }
 
   const chat = chats.find(c => c.id === selectedChatId);
+  const visibleMessages = messages.filter(m => !messageSearch.trim() || m.content.toLowerCase().includes(messageSearch.toLowerCase()));
+
+  const exportChat = () => {
+    const lines = messages.map(m => `[${new Date(m.createdAt).toLocaleString()}] ${m.role}: ${m.content}`);
+    const blob = new Blob([lines.join('\n\n')], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${(chat?.name || 'chat').replace(/[^a-z0-9-_]+/gi, '_')}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const quickPrompts = [
+    'Summarize this conversation',
+    'Give me the next action items',
+    'Write a plan for this task',
+    'Draft a response/message for this',
+  ];
 
   return (
     <div className="flex-1 flex flex-col h-full bg-gradient-to-b from-background to-muted/20">
@@ -477,6 +506,7 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
         </div>
         <div className="flex items-center gap-2">
           <input value={messageSearch} onChange={e => setMessageSearch(e.target.value)} placeholder="Search messages" className="hidden md:block w-44 lg:w-64 px-3 py-2 text-sm border rounded-xl bg-background/80" />
+          <button onClick={() => setShowAddAgent(true)} className="px-3 py-2 rounded-xl border hover:bg-accent text-sm">+ Agent</button>
           <button onClick={() => setShowFutures(v => !v)} className="px-3 py-2 rounded-xl border hover:bg-accent text-sm">Futures</button>
           <button onClick={exportChat} className="px-3 py-2 rounded-xl border hover:bg-accent text-sm">Export</button>
         </div>
@@ -571,6 +601,57 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
         </form>
         </div>
       </div>
+
+      {showAddAgent && selectedChatId && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+          <div className="bg-card rounded-2xl p-6 w-full max-w-md border shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-lg font-semibold">Add AI Agent</h3>
+                <p className="text-sm text-muted-foreground">Agents in this chat can respond to your messages.</p>
+              </div>
+              <button onClick={() => setShowAddAgent(false)} className="p-2 hover:bg-accent rounded-xl">✕</button>
+            </div>
+            {availableAgents.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No agents available yet. Create one in the Agents page.</p>
+            ) : (
+              <div className="space-y-2 max-h-72 overflow-auto">
+                {availableAgents.map((a: any) => (
+                  <button
+                    key={a.id}
+                    onClick={async () => {
+                      const res = await fetch(`/api/chats/${selectedChatId}/participants`, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ agentIds: [a.id] }),
+                      });
+                      if (res.ok) {
+                        const added = await res.json();
+                        setChats((prev: any[]) => prev.map(c => c.id === selectedChatId ? {
+                          ...c,
+                          agentIds: Array.from(new Set([...(c.agentIds || []), a.id])),
+                          participants: [...(c.participants || []), ...(added || []).map((p: any) => p.agent?.name).filter(Boolean)],
+                        } : c));
+                        setShowAddAgent(false);
+                      }
+                    }}
+                    className="w-full text-left p-3 border rounded-xl hover:bg-accent flex items-center justify-between"
+                  >
+                    <div>
+                      <div className="font-medium">{a.name}</div>
+                      <div className="text-xs text-muted-foreground">{a.description || a.type}</div>
+                    </div>
+                    <span className="text-xs px-2 py-1 rounded-full bg-muted">{a.type}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+            <div className="flex justify-end">
+              <button onClick={() => setShowAddAgent(false)} className="px-4 py-2 border rounded-xl hover:bg-accent">Close</button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

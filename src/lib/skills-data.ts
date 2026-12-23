@@ -133,7 +133,37 @@ export const SKILL_DETAILS: Record<string, { content: string; frontmatter: Recor
 
 export const buildSkillList = () => Object.entries(SKILL_DETAILS).map(([name, detail]) => ({
   name,
-  title: name.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '),
-  description: detail.content.split('\n')[0].replace(/^#\s*/, ''),
+  title: (detail.frontmatter?.customTitle) || name.split('-').map(w => w.charAt(0).toUpperCase() + w.slice(1)).join(' '),
+  description: (detail.frontmatter?.customDescription) || detail.content.split('\n')[0].replace(/^#\s*/, ''),
   ...detail,
 }));
+
+export function normalizeSkillName(name: string): string {
+  return name.trim().toLowerCase().replace(/[\s_]+/g, '-').replace(/[^a-z0-9-]/g, '');
+}
+
+export function resolveSkill(name: string): { name: string; detail: (typeof SKILL_DETAILS)[string] } | null {
+  const key = normalizeSkillName(name);
+  if (SKILL_DETAILS[key]) return { name: key, detail: SKILL_DETAILS[key] };
+  const match = Object.keys(SKILL_DETAILS).find(k => k.replace(/-/g, '') === key.replace(/-/g, ''));
+  return match ? { name: match, detail: SKILL_DETAILS[match] } : null;
+}
+
+/** Builds a prompt section with the real content of every skill assigned to an agent. */
+export function getSkillContent(skillNames: string[] = []): string {
+  const resolved = skillNames
+    .map(n => resolveSkill(n))
+    .filter((s): s is { name: string; detail: (typeof SKILL_DETAILS)[string] } => !!s);
+
+  if (resolved.length === 0) return '';
+
+  return '\n\n# Assigned Skills (follow these instructions when relevant)\n' + resolved
+    .map(({ name, detail }) =>
+      `## Skill: ${name}\nCategory: ${detail.frontmatter?.category || 'general'} | Level: ${detail.frontmatter?.level || 'beginner'}\n\n${detail.content}`
+    )
+    .join('\n\n---\n\n');
+}
+
+export function getSkillCategories(): string[] {
+  return Array.from(new Set(Object.values(SKILL_DETAILS).map(d => d.frontmatter?.category || 'general'))).sort();
+}

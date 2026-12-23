@@ -90,6 +90,7 @@ export async function POST(request: NextRequest) {
                   fullText += token;
                   controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'token', token })}\n\n`));
                 },
+                preferredModel: request.headers.get('x-ai-model') || undefined,
               }
             );
 
@@ -106,7 +107,7 @@ export async function POST(request: NextRequest) {
               });
             }
 
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', chatId: targetChatId, agentId, content: finalText })}\n\n`));
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', chatId: targetChatId, agentId, content: finalText, model: result.model, provider: result.provider })}\n\n`));
           } catch (err) {
             const msg = err instanceof Error ? err.message : 'Execution failed';
             controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: msg })}\n\n`));
@@ -130,7 +131,7 @@ export async function POST(request: NextRequest) {
       user.id,
       message,
       agentConfigs,
-      { forceAgentId: agent.id }
+      { forceAgentId: agent.id, preferredModel: request.headers.get('x-ai-model') || undefined }
     );
 
     if (result.messages) {
