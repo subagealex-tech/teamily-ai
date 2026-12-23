@@ -93,6 +93,7 @@ async function handleMessageReceived(data: Record<string, unknown>) {
       systemPrompt: agent!.systemPrompt,
       config: agent!.config,
       tools: agent!.tools,
+      skills: agent!.skills || [],
     };
   }
 
@@ -107,9 +108,9 @@ async function handleScheduledTask(data: Record<string, unknown>) {
       nextRunAt: { lte: now },
     },
     include: { agent: true },
-  });
+  } as any);
 
-  for (const task of tasks) {
+  for (const task of tasks as any[]) {
     await prisma.scheduledTask.update({
       where: { id: task.id },
       data: {
@@ -130,10 +131,10 @@ async function handleScheduledTask(data: Record<string, unknown>) {
             type: task.agent.type,
             model: task.agent.model,
             systemPrompt: task.agent.systemPrompt,
-            config: task.agent.config,
-            tools: task.agent.tools,
+            config: task.agent.config as any,
+            tools: task.agent.tools as any,
           },
-        }
+        } as any
       );
     }
   }
@@ -195,10 +196,10 @@ async function handleMeetingEnded(data: Record<string, unknown>) {
           type: summaryAgent.type,
           model: summaryAgent.model,
           systemPrompt: summaryAgent.systemPrompt,
-          config: summaryAgent.config,
-          tools: summaryAgent.tools,
+          config: summaryAgent.config as any,
+          tools: summaryAgent.tools as any,
         },
-      }
+      } as any
     );
   }
 }
@@ -217,11 +218,11 @@ async function runMemoryExtraction() {
   });
 
   for (const chat of chats) {
-    const messages = chat.messages.map(m => ({
+    const messages = chat.messages.map((m: any) => ({
       id: m.id,
       content: m.content,
       role: m.role,
-      senderId: m.senderId,
+      senderId: m.senderId ?? undefined,
     }));
 
     await extractMemoriesFromConversation(chat.id, messages);

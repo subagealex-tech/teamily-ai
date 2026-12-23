@@ -16,21 +16,26 @@ export const apiTool: Tool = {
     required: ['url'],
   },
   execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
-    const { url, method = 'GET', headers = {}, body, query, timeout = 30000 } = input;
+    const url = String(input.url);
+    const method = String(input.method ?? 'GET');
+    const headers = (input.headers as Record<string, string>) || {};
+    const body = input.body;
+    const query = input.query as Record<string, string> | undefined;
+    const timeout = Number(input.timeout ?? 30000);
     
     try {
-      const urlObj = new URL(url as string);
+      const urlObj = new URL(url);
       if (query) {
-        Object.entries(query as Record<string, string>).forEach(([key, value]) => {
-          urlObj.searchParams.append(key, value);
+        Object.entries(query).forEach(([key, value]) => {
+          urlObj.searchParams.append(key, String(value));
         });
       }
 
       const controller = new AbortController();
-      const timeoutId = setTimeout(() => controller.abort(), timeout as number);
+      const timeoutId = setTimeout(() => controller.abort(), timeout);
 
       const response = await fetch(urlObj.toString(), {
-        method: method as string,
+        method,
         headers: {
           'Content-Type': 'application/json',
           ...headers,
@@ -82,10 +87,13 @@ export const graphqlTool: Tool = {
     required: ['url', 'query'],
   },
   execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
-    const { url, query, variables = {}, headers = {} } = input;
+    const url = String(input.url);
+    const query = String(input.query);
+    const variables = (input.variables as Record<string, unknown>) || {};
+    const headers = (input.headers as Record<string, string>) || {};
     
     try {
-      const response = await fetch(url as string, {
+      const response = await fetch(url, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',

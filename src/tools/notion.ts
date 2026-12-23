@@ -36,7 +36,10 @@ export const notionTool: Tool = {
   },
   execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
     try {
-      const { parentId, title, properties = {}, children = [] } = input;
+      const parentId = String(input.parentId);
+      const title = String(input.title);
+      const properties = (input.properties as Record<string, unknown>) || {};
+      const children = Array.isArray(input.children) ? input.children : [];
       const data = await notionRequest('/pages', {
         method: 'POST',
         body: JSON.stringify({

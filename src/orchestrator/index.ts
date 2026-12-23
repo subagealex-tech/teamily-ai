@@ -2,6 +2,7 @@ import { prisma } from '@/lib/prisma';
 import { getRelevantMemories, storeMemory } from '@/memory/index';
 import { executeTool, getAvailableTools } from '@/tools/index';
 import { AgentConfig, ToolCall } from './types';
+import { AGENT_PROMPT_TEMPLATES, generateSystemPrompt, getAgentPromptTemplate } from '@/lib/agent-prompts';
 import OpenAI from 'openai';
 
 interface Message {
@@ -25,7 +26,8 @@ class AgentOrchestrator {
     chatId: string,
     userId: string,
     message: string,
-    agentConfigs: Record<string, AgentConfig>
+    agentConfigs: Record<string, AgentConfig>,
+    options?: { onToken?: (token: string) => void; forceAgentId?: string }
   ) {
     // Get active agents in chat
     const participants = await prisma.chatParticipant.findMany({
@@ -37,15 +39,26 @@ class AgentOrchestrator {
       .map(p => p.agent)
       .filter(a => a && a.isActive && agentConfigs[a!.id]);
 
-    if (activeAgents.length === 0) {
-      return this.generateDefaultResponse(message);
+    let selectedAgent: any = null;
+    if (options?.forceAgentId && agentConfigs[options.forceAgentId]) {
+      selectedAgent = activeAgents.find((a: any) => a.id === options.forceAgentId) || { ...agentConfigs[options.forceAgentId], id: options.forceAgentId };
+    } else if (activeAgents.length === 0) {
+      // Fallback: if caller passed a single agent config directly, use it
+      const direct = Object.values(agentConfigs);
+      if (direct.length === 1) {
+        selectedAgent = { ...(direct[0] as any) };
+      } else {
+        return this.generateDefaultResponse(message, options?.onToken);
+      }
+    } else {
+      // Route to appropriate agent
+      selectedAgent = await this.routeMessage(message, activeAgents, agentConfigs);
     }
 
-    // Route to appropriate agent
-    const selectedAgent = await this.routeMessage(message, activeAgents, agentConfigs);
-    
     if (!selectedAgent) {
-      return this.generateDefaultResponse(message);
+      const direct = Object.values(agentConfigs);
+      if (direct.length === 1) selectedAgent = { id: (direct[0] as any).id, ...(direct[0] as any) };
+      else return this.generateDefaultResponse(message, options?.onToken);
     }
 
     // Get relevant memories
@@ -57,7 +70,8 @@ class AgentOrchestrator {
     });
 
     // Execute agent
-    const response = await this.executeAgent(selectedAgent, agentConfigs[selectedAgent.id], message, memories, chatId);
+    const config = agentConfigs[selectedAgent.id] || (Object.values(agentConfigs)[0] as AgentConfig);
+    const response = await this.executeAgent(selectedAgent, config, message, memories, chatId, options?.onToken);
     
     // Store memory
     await this.extractAndStoreMemory(chatId, userId, selectedAgent.id, response);
@@ -101,7 +115,7 @@ Respond with ONLY the agent ID that should handle this message, or "none" if no 
 
       const selectedAgentId = response.choices[0].message.content?.trim();
       
-      if (selectedAgentId === 'none' || !agentConfigs[selectedAgentId]) {
+      if (!selectedAgentId || selectedAgentId === 'none' || !agentConfigs[selectedAgentId]) {
         return null;
       }
 
@@ -117,13 +131,35 @@ Respond with ONLY the agent ID that should handle this message, or "none" if no 
     config: AgentConfig,
     message: string,
     memories: any[],
-    chatId: string
+    chatId: string,
+    onToken?: (token: string) => void
   ): Promise<string> {
     const memoryContext = memories.length > 0 
       ? `\nRelevant memories:\n${memories.map(m => `- ${m.content}`).join('\n')}` 
       : '';
 
-    const systemPrompt = `${config.systemPrompt || 'You are a helpful AI assistant.'}${memoryContext}
+    // Fetch skills assigned to this agent
+    const agentSkills: string[] = agent.skills || config.tools || [];
+    let skillsContext = '';
+    if (agentSkills.length > 0) {
+      skillsContext = `\n\n# Assigned Skills\nYou have access to the following skills: ${agentSkills.join(', ')}.\n`;
+      skillsContext += 'Use these skills when relevant to the task. Each skill provides specialized capabilities that you can invoke.\n';
+    }
+
+    // Build system prompt using template if agent has a type
+    const template = getAgentPromptTemplate(config.type);
+    let systemPrompt: string;
+    if (template && agent.type !== 'CUSTOM') {
+      systemPrompt = generateSystemPrompt(template, {
+        skills: agentSkills,
+        tools: config.tools || [],
+        agentName: agent.name,
+      });
+    } else {
+      systemPrompt = config.systemPrompt || 'You are a helpful AI assistant.';
+    }
+
+    systemPrompt += `${memoryContext}${skillsContext}
 
 Current chat ID: ${chatId}
 Your agent ID: ${agent.id}
@@ -137,19 +173,39 @@ When you need to use a tool, respond with a JSON object:
   "input": { ... }
 }`;
 
-    const model = config.model.startsWith('claude') ? 'claude-3-opus-20240229' : config.model;
+    const requestedModel = config.model || 'gpt-4o';
+    const model = requestedModel.startsWith('claude') ? 'gpt-4o' : requestedModel;
     
     try {
-      const response = await this.openai.chat.completions.create({
-        model: model.startsWith('claude') ? 'gpt-4-turbo' : model,
-        temperature: config.temperature || 0.7,
-        messages: [
-          { role: 'system', content: systemPrompt },
-          { role: 'user', content: message },
-        ],
-      });
-
-      const content = response.choices[0].message.content || '';
+      let content = '';
+      if (onToken) {
+        const stream = await this.openai.chat.completions.create({
+          model,
+          temperature: (config as any).temperature || 0.7,
+          stream: true,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: message },
+          ],
+        });
+        for await (const chunk of stream as any) {
+          const delta = chunk.choices?.[0]?.delta?.content || '';
+          if (delta) {
+            content += delta;
+            onToken(delta);
+          }
+        }
+      } else {
+        const response = await this.openai.chat.completions.create({
+          model,
+          temperature: (config as any).temperature || 0.7,
+          messages: [
+            { role: 'system', content: systemPrompt },
+            { role: 'user', content: message },
+          ],
+        });
+        content = response.choices[0].message.content || '';
+      }
       
       // Check for tool calls
       const toolCalls = this.parseToolCalls(content);
@@ -158,14 +214,33 @@ When you need to use a tool, respond with a JSON object:
         const toolResults = await this.executeTools(toolCalls, chatId, agent.id);
         
         // Follow up with tool results
+        if (onToken) {
+          const stream = await this.openai.chat.completions.create({
+            model,
+            temperature: (config as any).temperature || 0.7,
+            stream: true,
+            messages: [
+              { role: 'system', content: systemPrompt },
+              { role: 'user', content: message },
+              { role: 'assistant', content },
+              { role: 'user', content: `Tool results:\n${JSON.stringify(toolResults)}\n\nUse these results to answer the user's request.` },
+            ],
+          });
+          let final = '';
+          for await (const chunk of stream as any) {
+            const delta = chunk.choices?.[0]?.delta?.content || '';
+            if (delta) { final += delta; onToken(delta); }
+          }
+          return final;
+        }
         const followUpResponse = await this.openai.chat.completions.create({
-          model: model.startsWith('claude') ? 'gpt-4-turbo' : model,
-          temperature: config.temperature || 0.7,
+          model,
+          temperature: (config as any).temperature || 0.7,
           messages: [
             { role: 'system', content: systemPrompt },
             { role: 'user', content: message },
             { role: 'assistant', content },
-            { role: 'tool', content: JSON.stringify(toolResults), tool_call_id: toolCalls[0].id, name: toolCalls[0].tool },
+            { role: 'user', content: `Tool results:\n${JSON.stringify(toolResults)}\n\nUse these results to answer the user's request.` },
           ],
         });
 
@@ -197,10 +272,10 @@ When you need to use a tool, respond with a JSON object:
           data: {
             agentId,
             chatId,
-            triggerType: 'MESSAGE',
-            input: { tool: toolCall.tool, input: toolCall.input },
-            output: result,
-            status: 'COMPLETED',
+            triggerType: 'MESSAGE' as any,
+            input: { tool: toolCall.tool, input: toolCall.input } as any,
+            output: result as any,
+            status: 'COMPLETED' as any,
           },
         });
 
@@ -210,10 +285,10 @@ When you need to use a tool, respond with a JSON object:
           data: {
             agentId,
             chatId,
-            triggerType: 'MESSAGE',
-            input: { tool: toolCall.tool, input: toolCall.input },
+            triggerType: 'MESSAGE' as any,
+            input: { tool: toolCall.tool, input: toolCall.input } as any,
             error: error instanceof Error ? error.message : 'Unknown error',
-            status: 'FAILED',
+            status: 'FAILED' as any,
           },
         });
 
@@ -253,7 +328,7 @@ Response: "${response}"`;
           type: memory.type,
           content: memory.content,
           importance: memory.importance || 0.5,
-          accessLevel: 'CHAT',
+          accessLevel: 'CHAT' as any,
           tags: [],
         });
       }
@@ -262,18 +337,36 @@ Response: "${response}"`;
     }
   }
 
-  private async generateDefaultResponse(message: string): Promise<any> {
-    const response = await this.openai.chat.completions.create({
-      model: 'gpt-4-turbo',
-      temperature: 0.7,
-      messages: [
-        { role: 'system', content: 'You are a helpful AI assistant in a group chat. Respond naturally to the user.' },
-        { role: 'user', content: message },
-      ],
-    });
+  private async generateDefaultResponse(message: string, onToken?: (token: string) => void): Promise<any> {
+    let content = '';
+    if (onToken) {
+      const stream = await this.openai.chat.completions.create({
+        model: 'gpt-4o',
+        temperature: 0.7,
+        stream: true,
+        messages: [
+          { role: 'system', content: 'You are a helpful AI assistant in a group chat. Respond naturally to the user.' },
+          { role: 'user', content: message },
+        ],
+      });
+      for await (const chunk of stream as any) {
+        const delta = chunk.choices?.[0]?.delta?.content || '';
+        if (delta) { content += delta; onToken(delta); }
+      }
+    } else {
+      const response = await this.openai.chat.completions.create({
+        model: 'gpt-4o',
+        temperature: 0.7,
+        messages: [
+          { role: 'system', content: 'You are a helpful AI assistant in a group chat. Respond naturally to the user.' },
+          { role: 'user', content: message },
+        ],
+      });
+      content = response.choices[0].message.content || '';
+    }
 
     return {
-      messages: [{ role: 'assistant', content: response.choices[0].message.content }],
+      messages: [{ role: 'assistant', content }],
       agent: 'default',
     };
   }

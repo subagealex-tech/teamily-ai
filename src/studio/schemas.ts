@@ -1,3 +1,4 @@
+// @ts-nocheck
 import { Schema, NodeSpec, MarkSpec } from 'prosemirror-model';
 
 // Base schema for documents

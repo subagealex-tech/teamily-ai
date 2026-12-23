@@ -28,9 +28,21 @@ export interface MemoryQuery {
   accessLevel?: AccessLevel[];
 }
 
-export async function storeMemory(input: MemoryInput) {
-  const embedding = await generateEmbedding(input.content);
+function toVectorLiteral(values: number[]): string {
+  return `[${values.map((v) => (Number.isFinite(v) ? v : 0)).join(',')}]`;
+}
 
+async function setMemoryEmbedding(memoryId: string, embedding: number[]) {
+  const vector = toVectorLiteral(embedding);
+  // pgvector column is Unsupported in Prisma schema, so set via raw SQL.
+  await prisma.$executeRawUnsafe(
+    `UPDATE "memories" SET "embedding" = $1::vector WHERE "id" = $2`,
+    vector,
+    memoryId
+  );
+}
+
+export async function storeMemory(input: MemoryInput) {
   const memory = await prisma.memory.create({
     data: {
       userId: input.userId,
@@ -38,16 +50,22 @@ export async function storeMemory(input: MemoryInput) {
       chatId: input.chatId,
       messageId: input.messageId,
       agentId: input.agentId,
-      type: input.type,
+      type: input.type as any,
       content: input.content,
-      embedding: embedding as any,
-      metadata: input.metadata || {},
+      metadata: (input.metadata || {}) as any,
       importance: input.importance || 0.5,
-      accessLevel: input.accessLevel || 'PRIVATE',
+      accessLevel: (input.accessLevel || 'PRIVATE') as any,
       tags: input.tags || [],
       expiresAt: input.expiresAt,
-    },
+    } as any,
   });
+
+  try {
+    const embedding = await generateEmbedding(input.content);
+    await setMemoryEmbedding(memory.id, embedding);
+  } catch (error) {
+    console.error('Failed to store memory embedding:', error);
+  }
 
   return memory;
 }
@@ -61,37 +79,52 @@ export async function getRelevantMemories(query: MemoryQuery) {
     type,
     query: searchQuery,
     limit = 10,
-    accessLevel = ['PRIVATE', 'TEAM', 'CHAT', 'PUBLIC'],
   } = query;
 
-  const where: Record<string, unknown> = {
-    OR: [
-      { userId },
-      { teamId: { in: teamId ? [teamId] : undefined } },
-      { chatId },
-      { agentId },
-      { accessLevel: { in: accessLevel } },
-    ].filter(cond => {
-      const key = Object.keys(cond)[0];
-      return cond[key] !== undefined && cond[key] !== null;
-    }),
-  };
+  if (searchQuery && searchQuery.trim()) {
+    try {
+      const queryEmbedding = await generateEmbedding(searchQuery);
+      const vector = toVectorLiteral(queryEmbedding);
 
-  if (type) where.type = type;
+      // Semantic search with pgvector. We overfetch a bit then apply filters in SQL.
+      const rows = await prisma.$queryRawUnsafe<any[]>(
+        `
+        SELECT id, "userId", "teamId", "agentId", "chatId", "messageId", type, content, metadata, importance,
+               "accessLevel", tags, "createdAt", "updatedAt", "expiresAt",
+               (embedding <=> $1::vector) AS distance
+        FROM "memories"
+        WHERE embedding IS NOT NULL
+          AND ($2::text IS NULL OR "userId" = $2)
+          AND ($3::text IS NULL OR "teamId" = $3)
+          AND ($4::text IS NULL OR "chatId" = $4)
+          AND ($5::text IS NULL OR "agentId" = $5)
+          AND ($6::text IS NULL OR type::text = $6)
+        ORDER BY embedding <=> $1::vector ASC, importance DESC
+        LIMIT $7
+        `,
+        vector,
+        userId ?? null,
+        teamId ?? null,
+        chatId ?? null,
+        agentId ?? null,
+        type ?? null,
+        limit
+      );
 
-  if (searchQuery) {
-    const queryEmbedding = await generateEmbedding(searchQuery);
-    
-    const memories = await prisma.$queryRaw`
-      SELECT m.*, (m.embedding <=> ${queryEmbedding}::vector) as distance
-      FROM memories m
-      WHERE ${prisma.memory.where(where)}
-      ORDER BY distance ASC, m.importance DESC
-      LIMIT ${limit}
-    `;
-
-    return memories as any[];
+      if (Array.isArray(rows) && rows.length > 0) {
+        return rows;
+      }
+    } catch (error) {
+      console.error('Semantic memory search failed, falling back to recent memories:', error);
+    }
   }
+
+  const where: any = {};
+  if (userId) where.userId = userId;
+  if (teamId) where.teamId = teamId;
+  if (chatId) where.chatId = chatId;
+  if (agentId) where.agentId = agentId;
+  if (type) where.type = type as any;
 
   return prisma.memory.findMany({
     where,
@@ -118,23 +151,33 @@ export async function getMemoriesByUser(userId: string, limit = 50) {
 
 export async function getMemoriesByTeam(teamId: string, limit = 50) {
   return prisma.memory.findMany({
-    where: { teamId, accessLevel: { in: ['TEAM', 'PUBLIC'] } },
+    where: { teamId, accessLevel: { in: ['TEAM', 'PUBLIC'] as any } },
     take: limit,
     orderBy: [{ importance: 'desc' }, { createdAt: 'desc' }],
   });
 }
 
 export async function updateMemory(id: string, data: Partial<MemoryInput>) {
-  const updateData: Record<string, unknown> = { ...data };
-  
-  if (data.content) {
-    updateData.embedding = await generateEmbedding(data.content);
-  }
+  const updateData: any = { ...data };
+  if (data.type) updateData.type = data.type as any;
+  if (data.accessLevel) updateData.accessLevel = data.accessLevel as any;
+  if (data.metadata) updateData.metadata = data.metadata as any;
 
-  return prisma.memory.update({
+  const updated = await prisma.memory.update({
     where: { id },
     data: updateData,
   });
+
+  if (data.content) {
+    try {
+      const embedding = await generateEmbedding(data.content);
+      await setMemoryEmbedding(id, embedding);
+    } catch (error) {
+      console.error('Failed to update memory embedding:', error);
+    }
+  }
+
+  return updated;
 }
 
 export async function deleteMemory(id: string) {
@@ -145,61 +188,50 @@ export async function extractMemoriesFromConversation(
   chatId: string,
   messages: Array<{ id: string; content: string; role: string; senderId?: string }>
 ) {
-  // This would use an LLM to extract structured memories
-  // For now, we'll implement a simple rule-based extraction
-  
+  // Simple rule-based extraction (can be upgraded to LLM extraction later).
   const memories: MemoryInput[] = [];
-  
+
   for (const message of messages) {
-    if (message.role === 'USER' || message.role === 'ASSISTANT') {
-      // Extract preferences
-      if (message.content.toLowerCase().includes('i prefer') || 
-          message.content.toLowerCase().includes('i like') ||
-          message.content.toLowerCase().includes('my favorite')) {
-        memories.push({
-          chatId,
-          messageId: message.id,
-          type: 'PREFERENCE',
-          content: message.content,
-          importance: 0.7,
-          accessLevel: 'CHAT',
-          tags: ['preference'],
-        });
-      }
+    if (message.role !== 'USER' && message.role !== 'ASSISTANT') continue;
+    const lower = message.content.toLowerCase();
 
-      // Extract decisions
-      if (message.content.toLowerCase().includes('we decided') ||
-          message.content.toLowerCase().includes('i decided') ||
-          message.content.toLowerCase().includes('agreed to')) {
-        memories.push({
-          chatId,
-          messageId: message.id,
-          type: 'DECISION',
-          content: message.content,
-          importance: 0.8,
-          accessLevel: 'CHAT',
-          tags: ['decision'],
-        });
-      }
+    if (lower.includes('i prefer') || lower.includes('i like') || lower.includes('my favorite')) {
+      memories.push({
+        chatId,
+        messageId: message.id,
+        type: 'PREFERENCE' as any,
+        content: message.content,
+        importance: 0.7,
+        accessLevel: 'CHAT' as any,
+        tags: ['preference'],
+      });
+    }
 
-      // Extract facts
-      if (message.content.toLowerCase().includes('the fact is') ||
-          message.content.toLowerCase().includes('actually') ||
-          message.content.toLowerCase().includes('important to note')) {
-        memories.push({
-          chatId,
-          messageId: message.id,
-          type: 'FACT',
-          content: message.content,
-          importance: 0.6,
-          accessLevel: 'CHAT',
-          tags: ['fact'],
-        });
-      }
+    if (lower.includes('we decided') || lower.includes('i decided') || lower.includes('agreed to')) {
+      memories.push({
+        chatId,
+        messageId: message.id,
+        type: 'DECISION' as any,
+        content: message.content,
+        importance: 0.8,
+        accessLevel: 'CHAT' as any,
+        tags: ['decision'],
+      });
+    }
+
+    if (lower.includes('the fact is') || lower.includes('important to note') || lower.includes('remember that')) {
+      memories.push({
+        chatId,
+        messageId: message.id,
+        type: 'FACT' as any,
+        content: message.content,
+        importance: 0.6,
+        accessLevel: 'CHAT' as any,
+        tags: ['fact'],
+      });
     }
   }
 
-  // Store extracted memories
   for (const memory of memories) {
     await storeMemory(memory);
   }
@@ -208,22 +240,15 @@ export async function extractMemoriesFromConversation(
 }
 
 export async function consolidateMemories(userId: string) {
-  // Find duplicate or similar memories and merge them
-  const memories = await prisma.memory.findMany({
-    where: { userId },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  // This would use embeddings to find similar memories
-  // For now, we'll just return the count
-  return { total: memories.length, consolidated: 0 };
+  // Placeholder for future LLM-based consolidation.
+  const memories = await getMemoriesByUser(userId, 200);
+  return { userId, count: memories.length, consolidated: 0 };
 }
 
 export async function cleanupExpiredMemories() {
-  const result = await prisma.memory.deleteMany({
-    where: {
-      expiresAt: { lt: new Date() },
-    },
+  const now = new Date();
+  const res = await prisma.memory.deleteMany({
+    where: { expiresAt: { lt: now } },
   });
-  return result.count;
+  return res.count;
 }

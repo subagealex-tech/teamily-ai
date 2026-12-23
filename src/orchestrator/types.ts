@@ -6,6 +6,7 @@ export interface AgentConfig {
   systemPrompt?: string;
   config: Record<string, unknown>;
   tools: string[];
+  skills: string[];
   temperature?: number;
 }
 

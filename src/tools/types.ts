@@ -8,14 +8,17 @@ export interface Tool {
 export interface ToolParameters {
   type: 'object';
   properties: Record<string, ToolProperty>;
-  required: string[];
+  required?: string[];
 }
 
 export interface ToolProperty {
   type: string;
-  description: string;
+  description?: string;
   enum?: string[];
   items?: ToolProperty;
+  default?: unknown;
+  additionalProperties?: boolean | ToolProperty;
+  properties?: Record<string, ToolProperty>;
 }
 
 export interface ToolContext {

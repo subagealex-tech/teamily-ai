@@ -31,7 +31,9 @@ export const figmaTool: Tool = {
   },
   execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
     try {
-      const { fileKey, version, geometry } = input;
+      const fileKey = String(input.fileKey);
+      const version = typeof input.version === 'string' ? input.version : undefined;
+      const geometry = typeof input.geometry === 'string' ? input.geometry : undefined;
       let endpoint = `/files/${fileKey}`;
       const params = new URLSearchParams();
       if (version) params.append('version', version);

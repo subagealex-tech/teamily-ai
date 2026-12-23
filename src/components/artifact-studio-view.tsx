@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { cn } from '@/lib/utils';
 
 interface Artifact {
@@ -142,7 +142,7 @@ const ToolbarIcons = {
   ),
 };
 
-const mockArtifacts: Artifact[] = [
+const mockArtifactsSeed: Artifact[] = [
   { id: '1', title: 'Project Alpha Spec', description: 'Technical specification for the new authentication system', type: 'DOCUMENT', updatedAt: '2h ago', creator: { name: 'John' }, collaborators: 3, isPublic: false, isStarred: true },
   { id: '2', title: 'Auth Module', description: 'JWT authentication with refresh tokens', type: 'CODE', updatedAt: '5h ago', creator: { name: 'Sarah' }, collaborators: 2, isPublic: false, isStarred: false },
   { id: '3', title: 'Dashboard Mockups', description: 'UI designs for the new analytics dashboard', type: 'DESIGN', updatedAt: '1d ago', creator: { name: 'Mike' }, collaborators: 4, isPublic: true, isStarred: true },
@@ -157,19 +157,79 @@ interface ArtifactStudioViewProps {
 }
 
 export function ArtifactStudioView({ selectedArtifactId, onSelectArtifact }: ArtifactStudioViewProps) {
+  const [artifacts, setArtifacts] = useState<Artifact[]>(mockArtifactsSeed);
   const [viewMode, setViewMode] = useState<'grid' | 'list'>('grid');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterType, setFilterType] = useState<string>('all');
   const [sortBy, setSortBy] = useState<'updated' | 'created' | 'name'>('updated');
+  const [showCreate, setShowCreate] = useState(false);
+  const [creating, setCreating] = useState(false);
+  const [newArtifact, setNewArtifact] = useState({ title: '', description: '', type: 'DOCUMENT', content: '' });
+  const [notice, setNotice] = useState<string | null>(null);
 
-  const filteredArtifacts = mockArtifacts.filter(artifact => {
+  const fetchArtifacts = async () => {
+    try {
+      const res = await fetch('/api/artifacts');
+      if (!res.ok) return;
+      const data = await res.json();
+      if (Array.isArray(data)) {
+        setArtifacts(data.map((a: any) => ({
+          id: a.id,
+          title: a.title,
+          description: a.description || '',
+          type: a.type,
+          updatedAt: a.updatedAt ? new Date(a.updatedAt).toLocaleString() : '',
+          creator: { name: a.creator?.name || 'You' },
+          collaborators: a._count?.collaborators || 0,
+          isPublic: !!a.isPublic,
+          isStarred: false,
+        })));
+      }
+    } catch {
+      // keep mock data
+    }
+  };
+
+  useEffect(() => { fetchArtifacts(); }, []);
+
+  const createArtifact = async () => {
+    if (!newArtifact.title.trim()) { setNotice('Title is required'); return; }
+    setCreating(true);
+    try {
+      const res = await fetch('/api/artifacts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: newArtifact.title,
+          description: newArtifact.description,
+          type: newArtifact.type,
+          content: newArtifact.content || { text: '' },
+          isPublic: false,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setNotice(data.error || 'Failed to create artifact'); return; }
+      setShowCreate(false);
+      setNewArtifact({ title: '', description: '', type: 'DOCUMENT', content: '' });
+      setNotice('Artifact created');
+      await fetchArtifacts();
+      onSelectArtifact(data.id);
+      setTimeout(() => setNotice(null), 2000);
+    } catch {
+      setNotice('Failed to create artifact');
+    } finally {
+      setCreating(false);
+    }
+  };
+
+  const filteredArtifacts = artifacts.filter(artifact => {
     const matchesSearch = artifact.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
       artifact.description?.toLowerCase().includes(searchQuery.toLowerCase());
     const matchesType = filterType === 'all' || artifact.type === filterType;
     return matchesSearch && matchesType;
   });
 
-  const artifact = selectedArtifactId ? mockArtifacts.find(a => a.id === selectedArtifactId) : null;
+  const artifact = selectedArtifactId ? artifacts.find(a => a.id === selectedArtifactId) : null;
 
   return (
     <div className="flex-1 flex flex-col h-full">
@@ -214,7 +274,7 @@ export function ArtifactStudioView({ selectedArtifactId, onSelectArtifact }: Art
               {ToolbarIcons.FileText}
             </button>
           </div>
-          <button className="px-4 py-2 bg-primary text-primary-foreground rounded-lg flex items-center gap-2 hover:bg-primary/90 transition-colors">
+          <button onClick={() => setShowCreate(true)} className="px-4 py-2 bg-primary text-primary-foreground rounded-lg flex items-center gap-2 hover:bg-primary/90 transition-colors">
             {ToolbarIcons.Plus}
             New Artifact
           </button>
@@ -245,7 +305,29 @@ export function ArtifactStudioView({ selectedArtifactId, onSelectArtifact }: Art
       </div>
 
       {artifact && (
-        <ArtifactDetailPanel artifact={artifact} onClose={() => onSelectArtifact(null)} />
+        <ArtifactDetailPanel artifact={artifact} onClose={() => onSelectArtifact(null)} onChanged={fetchArtifacts} />
+      )}
+
+      {showCreate && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
+          <div className="bg-card p-6 rounded-xl w-full max-w-lg border shadow-xl space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-lg font-semibold">Create Artifact</h3>
+              <button onClick={() => setShowCreate(false)} className="p-2 hover:bg-accent rounded-lg">✕</button>
+            </div>
+            {notice && <div className="text-sm text-blue-600">{notice}</div>}
+            <input value={newArtifact.title} onChange={e => setNewArtifact(p => ({...p, title: e.target.value}))} placeholder="Title" className="w-full px-3 py-2 border rounded-lg bg-background" />
+            <input value={newArtifact.description} onChange={e => setNewArtifact(p => ({...p, description: e.target.value}))} placeholder="Description (optional)" className="w-full px-3 py-2 border rounded-lg bg-background" />
+            <select value={newArtifact.type} onChange={e => setNewArtifact(p => ({...p, type: e.target.value}))} className="w-full px-3 py-2 border rounded-lg bg-background">
+              {['DOCUMENT','CODE','DESIGN','SPREADSHEET','PRESENTATION','KANBAN','WHITEBOARD','WEBPAGE'].map(t => <option key={t} value={t}>{t}</option>)}
+            </select>
+            <textarea value={newArtifact.content} onChange={e => setNewArtifact(p => ({...p, content: e.target.value}))} placeholder="Initial content (text)" rows={6} className="w-full px-3 py-2 border rounded-lg bg-background font-mono text-sm" />
+            <div className="flex justify-end gap-2">
+              <button onClick={() => setShowCreate(false)} className="px-4 py-2 border rounded-lg hover:bg-accent">Cancel</button>
+              <button onClick={createArtifact} disabled={creating} className="px-4 py-2 bg-primary text-primary-foreground rounded-lg disabled:opacity-50">{creating ? 'Creating...' : 'Create'}</button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
@@ -320,10 +402,85 @@ function ArtifactRow({ artifact, isSelected, onClick }: { artifact: Artifact; is
   );
 }
 
-function ArtifactDetailPanel({ artifact, onClose }: { artifact: Artifact; onClose: () => void }) {
+function ArtifactDetailPanel({ artifact, onClose, onChanged }: { artifact: Artifact; onClose: () => void; onChanged: () => Promise<void> | void }) {
   const Icon = ArtifactIcons[artifact.type as keyof typeof ArtifactIcons];
   const colorClass = artifactColors[artifact.type as keyof typeof artifactColors];
   const [activeTab, setActiveTab] = useState<'content' | 'collaborators' | 'versions' | 'activity'>('content');
+  const [loading, setLoading] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [title, setTitle] = useState(artifact.title);
+  const [description, setDescription] = useState(artifact.description || '');
+  const [contentText, setContentText] = useState('');
+  const [message, setMessage] = useState<string | null>(null);
+  const [versions, setVersions] = useState<any[]>([]);
+  const [collaborators, setCollaborators] = useState<any[]>([]);
+
+  useEffect(() => {
+    (async () => {
+      setLoading(true);
+      try {
+        const res = await fetch(`/api/artifacts/${artifact.id}`);
+        if (res.ok) {
+          const data = await res.json();
+          setTitle(data.title || artifact.title);
+          setDescription(data.description || '');
+          const c = data.content;
+          setContentText(typeof c === 'string' ? c : JSON.stringify(c ?? { text: '' }, null, 2));
+          setVersions(Array.isArray(data.versions) ? data.versions : []);
+          setCollaborators(Array.isArray(data.collaborators) ? data.collaborators : []);
+        } else {
+          setContentText('');
+        }
+      } finally {
+        setLoading(false);
+      }
+    })();
+  }, [artifact.id]);
+
+  const save = async () => {
+    setSaving(true);
+    setMessage(null);
+    try {
+      let content: any = contentText;
+      try { content = JSON.parse(contentText); } catch { content = { text: contentText }; }
+      const res = await fetch(`/api/artifacts/${artifact.id}`, {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, description, content }),
+      });
+      const data = await res.json();
+      if (!res.ok) { setMessage(data.error || 'Failed to save'); return; }
+      setMessage('Saved');
+      await onChanged();
+      setTimeout(() => setMessage(null), 1500);
+    } catch {
+      setMessage('Failed to save');
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    if (!confirm(`Delete "${artifact.title}"?`)) return;
+    const res = await fetch(`/api/artifacts/${artifact.id}`, { method: 'DELETE' });
+    if (res.ok) {
+      await onChanged();
+      onClose();
+    } else {
+      const data = await res.json().catch(() => ({}));
+      setMessage(data.error || 'Failed to delete');
+    }
+  };
+
+  const download = () => {
+    const blob = new Blob([contentText], { type: 'text/plain;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${title || 'artifact'}.txt`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
 
   return (
     <div className="fixed inset-0 z-50 flex" role="dialog" aria-modal="true" aria-labelledby="artifact-title">
@@ -331,174 +488,74 @@ function ArtifactDetailPanel({ artifact, onClose }: { artifact: Artifact; onClos
       <div className="flex-1 max-w-4xl h-full bg-card flex flex-col shadow-xl ml-auto">
         <div className="flex items-center justify-between p-4 border-b border-border sticky top-0 bg-card z-10">
           <div className="flex items-center gap-3">
-            <button onClick={onClose} className="p-2 rounded-lg hover:bg-accent transition-colors">
-              {ToolbarIcons.X}
-            </button>
-            <div className={cn('w-12 h-12 rounded-lg flex items-center justify-center', colorClass)}>
-              {Icon}
-            </div>
+            <button onClick={onClose} className="p-2 rounded-lg hover:bg-accent transition-colors">{ToolbarIcons.X}</button>
+            <div className={cn('w-12 h-12 rounded-lg flex items-center justify-center', colorClass)}>{Icon}</div>
             <div>
-              <h2 id="artifact-title" className="font-semibold">{artifact.title}</h2>
+              <h2 id="artifact-title" className="font-semibold">{title}</h2>
               <p className="text-sm text-muted-foreground capitalize">{artifact.type.toLowerCase().replace('_', ' ')}</p>
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button className="p-2 rounded-lg hover:bg-accent transition-colors" title="Share">{ToolbarIcons.Share2}</button>
-            <button className="p-2 rounded-lg hover:bg-accent transition-colors" title="Download">{ToolbarIcons.Download}</button>
-            <button className="p-2 rounded-lg hover:bg-accent transition-colors" title="More">{ToolbarIcons.MoreHorizontal}</button>
+            <button onClick={download} className="p-2 rounded-lg hover:bg-accent transition-colors" title="Download">{ToolbarIcons.Download}</button>
+            <button onClick={remove} className="p-2 rounded-lg hover:bg-red-50 text-red-600 transition-colors" title="Delete">🗑️</button>
           </div>
         </div>
 
         <div className="flex border-b border-border sticky top-14 bg-card z-10">
           {[
-            { id: 'content', label: 'Content', icon: ToolbarIcons.FileText },
-            { id: 'collaborators', label: 'Collaborators', icon: ToolbarIcons.Users },
-            { id: 'versions', label: 'Versions', icon: ToolbarIcons.Clock },
-            { id: 'activity', label: 'Activity', icon: ToolbarIcons.Bell },
+            { id: 'content', label: 'Content' },
+            { id: 'collaborators', label: 'Collaborators' },
+            { id: 'versions', label: 'Versions' },
+            { id: 'activity', label: 'Activity' },
           ].map(tab => (
-            <button
-              key={tab.id}
-              onClick={() => setActiveTab(tab.id as typeof activeTab)}
-              className={cn(
-                'flex items-center gap-2 px-4 py-3 text-sm font-medium border-b-2 transition-colors',
-                activeTab === tab.id
-                  ? 'border-primary text-primary'
-                  : 'border-transparent text-muted-foreground hover:text-foreground hover:border-muted'
-              )}
-            >
-              {tab.icon}
+            <button key={tab.id} onClick={() => setActiveTab(tab.id as any)} className={cn('px-4 py-3 text-sm font-medium border-b-2 transition-colors', activeTab === tab.id ? 'border-primary text-primary' : 'border-transparent text-muted-foreground hover:text-foreground')}>
               {tab.label}
             </button>
           ))}
         </div>
 
         <div className="flex-1 overflow-auto p-6">
-          {activeTab === 'content' && <ArtifactContentView artifact={artifact} />}
-          {activeTab === 'collaborators' && <ArtifactCollaboratorsView artifact={artifact} />}
-          {activeTab === 'versions' && <ArtifactVersionsView artifact={artifact} />}
-          {activeTab === 'activity' && <ArtifactActivityView artifact={artifact} />}
+          {message && <div className="mb-3 text-sm text-blue-600">{message}</div>}
+          {activeTab === 'content' && (
+            <div className="space-y-3">
+              <input value={title} onChange={e => setTitle(e.target.value)} className="w-full px-3 py-2 border rounded-lg bg-background font-medium" />
+              <input value={description} onChange={e => setDescription(e.target.value)} placeholder="Description" className="w-full px-3 py-2 border rounded-lg bg-background" />
+              <textarea value={loading ? 'Loading...' : contentText} onChange={e => setContentText(e.target.value)} rows={18} className="w-full px-3 py-2 border rounded-lg bg-background font-mono text-sm" />
+              <div className="flex justify-end gap-2">
+                <button onClick={save} disabled={saving || loading} className="px-4 py-2 bg-primary text-primary-foreground rounded-lg disabled:opacity-50">{saving ? 'Saving...' : 'Save'}</button>
+              </div>
+              <p className="text-xs text-muted-foreground">Tip: JSON content is preserved; plain text is saved as {"{text: ...}"}.</p>
+            </div>
+          )}
+          {activeTab === 'collaborators' && (
+            <div className="space-y-2">
+              <p className="text-sm text-muted-foreground">Collaborators loaded from artifact record.</p>
+              {collaborators.length === 0 && <div className="p-3 border rounded-lg text-sm text-muted-foreground">No collaborators yet.</div>}
+              {collaborators.map((c: any, i: number) => (
+                <div key={i} className="p-3 border rounded-lg flex justify-between">
+                  <span>{c.user?.name || c.user?.email || 'User'}</span>
+                  <span className="text-sm text-muted-foreground">{c.permission}</span>
+                </div>
+              ))}
+            </div>
+          )}
+          {activeTab === 'versions' && (
+            <div className="space-y-2">
+              {versions.length === 0 && <div className="p-3 border rounded-lg text-sm text-muted-foreground">No versions yet.</div>}
+              {versions.map((v: any) => (
+                <div key={v.id || v.version} className="p-3 border rounded-lg">
+                  <div className="font-medium">v{v.version} - {v.title || title}</div>
+                  <div className="text-xs text-muted-foreground">{v.createdAt ? new Date(v.createdAt).toLocaleString() : ''}</div>
+                </div>
+              ))}
+            </div>
+          )}
+          {activeTab === 'activity' && (
+            <div className="p-3 border rounded-lg text-sm text-muted-foreground">
+              Activity timeline is not wired yet. Use Versions for change history and Save/Delete actions are live.
+            </div>
+          )}
         </div>
-      </div>
-    </div>
-  );
-}
-
-function ArtifactContentView({ artifact }: { artifact: Artifact }) {
-  const Icon = ArtifactIcons[artifact.type as keyof typeof ArtifactIcons];
-  return (
-    <div className="prose max-w-none">
-      <h3>Content Editor</h3>
-      <p className="text-muted-foreground">Real-time collaborative editing with Yjs integration</p>
-      <div className="border rounded-lg p-8 text-center text-muted-foreground mt-4">
-        {Icon}
-        <p>Live editor for {artifact.type.toLowerCase().replace('_', ' ')}</p>
-        <p className="text-sm">Powered by Yjs + ProseMirror/CodeMirror</p>
-      </div>
-    </div>
-  );
-}
-
-function ArtifactCollaboratorsView({ artifact }: { artifact: Artifact }) {
-  const mockCollaborators = [
-    { name: artifact.creator.name, role: 'Owner', avatar: artifact.creator.avatar },
-    { name: 'Sarah Johnson', role: 'Editor', avatar: undefined },
-    { name: 'Mike Chen', role: 'Viewer', avatar: undefined },
-  ];
-
-  return (
-    <div className="space-y-4">
-      <div className="flex items-center justify-between">
-        <h3 className="font-semibold">Collaborators ({mockCollaborators.length})</h3>
-        <button className="px-3 py-1.5 bg-primary text-primary-foreground rounded-lg text-sm">Add Collaborator</button>
-      </div>
-      <div className="space-y-2">
-        {mockCollaborators.map((collab, i) => (
-          <div key={i} className="flex items-center justify-between p-3 border rounded-lg">
-            <div className="flex items-center gap-3">
-              <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center text-primary font-medium">
-                {collab.name.charAt(0)}
-              </div>
-              <div>
-                <p className="font-medium">{collab.name}</p>
-                <p className="text-sm text-muted-foreground capitalize">{collab.role}</p>
-              </div>
-            </div>
-            <select className="px-2 py-1 border rounded text-sm bg-background">
-              <option>Owner</option>
-              <option>Admin</option>
-              <option>Editor</option>
-              <option>Viewer</option>
-              <option>Commenter</option>
-            </select>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ArtifactVersionsView({ artifact }: { artifact: Artifact }) {
-  const mockVersions = [
-    { version: 5, title: artifact.title, author: 'Sarah Johnson', date: '2h ago', changes: 'Updated authentication flow' },
-    { version: 4, title: artifact.title, author: 'John Doe', date: '5h ago', changes: 'Added refresh token logic' },
-    { version: 3, title: artifact.title, author: 'Mike Chen', date: '1d ago', changes: 'Implemented JWT middleware' },
-    { version: 2, title: artifact.title, author: 'Sarah Johnson', date: '2d ago', changes: 'Created initial spec' },
-    { version: 1, title: artifact.title, author: 'John Doe', date: '3d ago', changes: 'Initial commit' },
-  ];
-
-  return (
-    <div className="space-y-4">
-      <h3 className="font-semibold">Version History</h3>
-      <div className="space-y-2">
-        {mockVersions.map((v, i) => (
-          <div key={i} className="flex items-center justify-between p-4 border rounded-lg">
-            <div className="flex items-center gap-4">
-              <span className="w-12 text-right font-mono text-muted-foreground">v{v.version}</span>
-              <div className="border-l-2 border-muted pl-4">
-                <p className="font-medium">{v.title}</p>
-                <p className="text-sm text-muted-foreground">{v.changes}</p>
-                <p className="text-xs text-muted-foreground">{v.author} • {v.date}</p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2">
-              <button className="p-2 rounded hover:bg-accent transition-colors" title="View">View</button>
-              <button className="p-2 rounded hover:bg-accent transition-colors" title="Restore">Restore</button>
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
-function ArtifactActivityView({ artifact }: { artifact: Artifact }) {
-  const mockActivity = [
-    { user: 'Sarah Johnson', action: 'Updated authentication flow', time: '2h ago', type: 'edit' },
-    { user: 'John Doe', action: 'Added comment on line 42', time: '3h ago', type: 'comment' },
-    { user: 'Mike Chen', action: 'Joined as collaborator', time: '5h ago', type: 'join' },
-    { user: 'Lisa Wang', action: 'Created version 4', time: '1d ago', type: 'version' },
-    { user: 'Alex Rivera', action: 'Starred this artifact', time: '2d ago', type: 'star' },
-  ];
-
-  return (
-    <div className="space-y-4">
-      <h3 className="font-semibold">Recent Activity</h3>
-      <div className="space-y-3">
-        {mockActivity.map((act, i) => (
-          <div key={i} className="flex items-start gap-3 p-3 border rounded-lg">
-            <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-              {act.type === "edit" && ToolbarIcons.FileText}
-              {act.type === "comment" && ToolbarIcons.MessageSquare}
-              {act.type === "join" && ToolbarIcons.Users}
-              {act.type === "version" && ToolbarIcons.Clock}
-              {act.type === "star" && ToolbarIcons.Star}
-            </div>
-            <div className="flex-1">
-              <p><span className="font-medium">{act.user}</span> {act.action}</p>
-              <p className="text-xs text-muted-foreground">{act.time}</p>
-            </div>
-          </div>
-        ))}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 'use client';
 
-import { ReactNode } from 'react';
+import { ReactNode, useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 
 interface NavItem {
@@ -19,6 +19,11 @@ interface SidebarProps {
 }
 
 export function Sidebar({ open, navigation, activeView, onNavigate, onToggle }: SidebarProps) {
+  const [user, setUser] = useState<{ name?: string; email?: string } | null>(null);
+  useEffect(() => {
+    fetch('/api/user').then(r => r.ok ? r.json() : null).then(d => { if (d?.user) setUser(d.user); }).catch(() => {});
+  }, []);
+  const initials = (user?.name || user?.email || 'U').trim().slice(0,1).toUpperCase();
   return (
     <div className="flex flex-col h-full">
       {/* Logo */}
@@ -79,17 +84,17 @@ export function Sidebar({ open, navigation, activeView, onNavigate, onToggle }: 
         {open ? (
           <div className="flex items-center gap-3 px-3 py-2">
             <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-medium">
-              U
+              {initials}
             </div>
             <div className="flex-1 min-w-0">
-              <p className="font-medium truncate">User Name</p>
-              <p className="text-xs text-muted-foreground truncate">user@example.com</p>
+              <p className="font-medium truncate">{user?.name || 'User'}</p>
+              <p className="text-xs text-muted-foreground truncate">{user?.email || 'Not signed in'}</p>
             </div>
           </div>
         ) : (
           <div className="flex justify-center">
             <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center text-primary-foreground font-medium">
-              U
+              {initials}
             </div>
           </div>
         )}

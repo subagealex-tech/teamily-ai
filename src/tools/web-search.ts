@@ -46,7 +46,9 @@ export const webSearchDeepTool: Tool = {
     required: ['topic'],
   },
   execute: async (input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> => {
-    const { topic, subQueries = [], maxPages = 3 } = input;
+    const topic = String(input.topic);
+    const subQueries = Array.isArray(input.subQueries) ? (input.subQueries as string[]) : [];
+    const maxPages = Number(input.maxPages ?? 3);
     
     // This would use a more sophisticated research approach
     // For now, return structured mock data
@@ -54,7 +56,8 @@ export const webSearchDeepTool: Tool = {
       success: true,
       data: {
         topic,
-        findings: subQueries.map(q => ({ query: q, summary: `Research findings for: ${q}` })),
+        maxPages,
+        findings: subQueries.map((q) => ({ query: q, summary: `Research findings for: ${q}` })),
         sources: [],
         timestamp: new Date().toISOString(),
       },

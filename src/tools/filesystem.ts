@@ -16,7 +16,8 @@ export const fileSystemTool: Tool = {
     required: ['artifactId', 'path'],
   },
   execute: async (input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> => {
-    const { artifactId, path } = input;
+    const artifactId = String(input.artifactId);
+    const path = String(input.path);
     
     try {
       const artifact = await prisma.artifact.findUnique({
@@ -65,7 +66,9 @@ export const fileWriteTool: Tool = {
     required: ['artifactId', 'path', 'content'],
   },
   execute: async (input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> => {
-    const { artifactId, path, content } = input;
+    const artifactId = String(input.artifactId);
+    const path = String(input.path);
+    const content = String(input.content ?? '');
     
     try {
       const artifact = await prisma.artifact.findUnique({
@@ -89,7 +92,7 @@ export const fileWriteTool: Tool = {
         artifactFileStore.set(artifactId, new Map());
       }
       
-      artifactFileStore.get(artifactId)!.set(path, content as string);
+      artifactFileStore.get(artifactId)!.set(path, content);
 
       // Update artifact version
       await prisma.artifact.update({
@@ -97,7 +100,7 @@ export const fileWriteTool: Tool = {
         data: { version: { increment: 1 } },
       });
 
-      return { success: true, data: { path, artifactId, size: (content as string).length } };
+      return { success: true, data: { path, artifactId, size: content.length } };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Write failed' };
     }
@@ -116,16 +119,17 @@ export const fileListTool: Tool = {
     required: ['artifactId'],
   },
   execute: async (input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> => {
-    const { artifactId, prefix = '' } = input;
+    const artifactId = String(input.artifactId);
+    const prefix = String(input.prefix ?? '');
     
     try {
-      const files = artifactFileStore.get(artifactId);
+      const files = artifactFileStore.get(artifactId as string);
       if (!files) {
         return { success: true, data: { files: [] } };
       }
 
       const fileList = Array.from(files.entries())
-        .filter(([path]) => path.startsWith(prefix))
+        .filter(([p]) => p.startsWith(prefix))
         .map(([path, content]) => ({
           path,
           size: content.length,
@@ -151,7 +155,8 @@ export const fileDeleteTool: Tool = {
     required: ['artifactId', 'path'],
   },
   execute: async (input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> => {
-    const { artifactId, path } = input;
+    const artifactId = String(input.artifactId);
+    const path = String(input.path);
     
     try {
       const files = artifactFileStore.get(artifactId);

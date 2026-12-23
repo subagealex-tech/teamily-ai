@@ -1,11 +1,13 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useEffect } from 'react';
 import { Sidebar } from './sidebar';
 import { ChatView } from './chat-view';
 import { ArtifactStudioView } from './artifact-studio-view';
 import { SettingsView } from './settings-view';
 import { SecondBrain } from './second-brain';
+import { SkillsView } from './skills-view';
+import { AgentsView } from './agents-view';
 import { cn } from '@/lib/utils';
 
 const Icons = {
@@ -27,6 +29,11 @@ const Icons = {
   Users: (
     <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4.354a4 4 0 110 5.292M15 21H3v-1a6 6 0 0112 0v1zm0 0h6v-1a6 6 0 00-9-5.197M13 7a4 4 0 11-8 0 4 4 0 018 0z" />
+    </svg>
+  ),
+  Skills: (
+    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 19v-6a2 2 0 00-2-2H5a2 2 0 00-2 2v6a2 2 0 002 2h2a2 2 0 002-2zm0 0V9a2 2 0 012-2h2a2 2 0 012 2v10m-6 0a2 2 0 002 2h2a2 2 0 002-2m0 0V5a2 2 0 012-2h2a2 2 0 012 2v14a2 2 0 01-2 2h-2a2 2 0 01-2-2z" />
     </svg>
   ),
   Brain: (
@@ -231,7 +238,7 @@ const Icons = {
 };
 
 export function Dashboard() {
-  const [activeView, setActiveView] = useState<'dashboard' | 'chats' | 'artifacts' | 'agents' | 'teams' | 'brain' | 'settings'>('dashboard');
+  const [activeView, setActiveView] = useState<'dashboard' | 'chats' | 'artifacts' | 'agents' | 'teams' | 'brain' | 'settings' | 'docs' | 'skills'>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
@@ -241,6 +248,7 @@ export function Dashboard() {
     { id: 'docs', label: 'Documentation', icon: Icons.Book, count: 0 },
     { id: 'chats', label: 'Chats', icon: Icons.MessageSquare, count: 0 },
     { id: 'artifacts', label: 'Artifacts', icon: Icons.FileText, count: 0 },
+    { id: 'skills', label: 'Skills', icon: Icons.Skills, count: 195 },
     { id: 'agents', label: 'Agents', icon: Icons.Bot, count: 0 },
     { id: 'brain', label: 'Second Brain', icon: Icons.Brain, count: 9 },
     { id: 'teams', label: 'Teams', icon: Icons.Users, count: 0 },
@@ -248,45 +256,47 @@ export function Dashboard() {
   ];
 
   return (
-    <div className="flex h-screen bg-background">
+    <div className="flex h-screen bg-gradient-to-br from-background via-background to-violet-50/40 dark:to-violet-950/10">
       <aside className={cn(
-        'sidebar transition-all duration-300 flex-shrink-0',
+        'sidebar transition-all duration-300 flex-shrink-0 border-r bg-card/80 backdrop-blur supports-[backdrop-filter]:bg-card/60',
         sidebarOpen ? 'w-72' : 'w-16'
       )}>
         <Sidebar
           open={sidebarOpen}
           navigation={navigation}
           activeView={activeView}
-          onNavigate={setActiveView}
-          onToggle={setSidebarOpen}
+          onNavigate={(v: string) => setActiveView(v as any)}
+          onToggle={() => setSidebarOpen((v) => !v)}
         />
       </aside>
 
       <main className="flex-1 flex flex-col overflow-hidden">
-        <header className="flex items-center justify-between px-4 py-3 border-b border-border bg-card">
-          <div className="flex items-center gap-4">
+        <header className="flex items-center justify-between px-4 md:px-6 py-3 border-b border-border/80 bg-card/70 backdrop-blur supports-[backdrop-filter]:bg-card/60">
+          <div className="flex items-center gap-3">
             <button
               onClick={() => setSidebarOpen(!sidebarOpen)}
-              className="p-2 rounded-lg hover:bg-accent transition-colors lg:hidden"
+              className="p-2 rounded-xl hover:bg-accent transition-colors lg:hidden"
             >
               {Icons.Menu}
             </button>
-            <h1 className="text-lg font-semibold truncate">
-              {navigation.find(n => n.id === activeView)?.label || 'Teamily AI'}
-            </h1>
+            <div>
+              <h1 className="text-lg font-semibold truncate">
+                {navigation.find(n => n.id === activeView)?.label || 'Teamily AI'}
+              </h1>
+              <p className="text-xs text-muted-foreground hidden sm:block">Collaborate with AI agents, artifacts, and memory</p>
+            </div>
           </div>
           <div className="flex items-center gap-2">
-            <button className="p-2 rounded-lg hover:bg-accent transition-colors">
-              {Icons.Plus}
-            </button>
-            <div className="w-8 h-8 rounded-full bg-primary flex items-center justify-center text-primary-foreground text-sm font-medium">
+            <button onClick={() => setActiveView('docs')} className="hidden md:inline-flex px-3 py-2 rounded-xl border hover:bg-accent text-sm">Docs</button>
+            <button onClick={() => setActiveView('chats')} className="hidden md:inline-flex px-3 py-2 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-sm">New Chat</button>
+            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-primary to-violet-500 flex items-center justify-center text-primary-foreground text-sm font-medium shadow-sm">
               U
             </div>
           </div>
         </header>
 
         <div className="flex-1 flex overflow-auto relative">
-          {activeView === 'dashboard' && <DashboardHome onNavigate={setActiveView} />}
+          {activeView === 'dashboard' && <DashboardHome onNavigate={(v: string) => setActiveView(v as any)} />}
           {activeView === 'docs' && (
             <div className="flex-1 overflow-hidden">
               <iframe src="/docs" className="w-full h-full border-0" title="Documentation" />
@@ -298,6 +308,7 @@ export function Dashboard() {
               onSelectChat={setSelectedChatId}
             />
           )}
+          {activeView === 'skills' && <SkillsView />}
           {activeView === 'artifacts' && (
             <ArtifactStudioView
               selectedArtifactId={selectedArtifactId}
@@ -314,53 +325,112 @@ export function Dashboard() {
   );
 }
 
-function AgentsView() {
-  return (
-    <div className="flex-1 flex flex-col p-6 overflow-y-auto">
-      <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold">Agents</h2>
-        <button className="px-4 py-2 bg-primary text-primary-foreground rounded-lg">
-          Create Agent
-        </button>
-      </div>
-      <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-        {[
-          { name: 'Researcher', type: 'RESEARCHER', description: 'Web search and data gathering', tools: ['web_search', 'document_retrieval'] },
-          { name: 'Coder', type: 'CODER', description: 'Code writing and debugging', tools: ['code_execution', 'github', 'file_system'] },
-          { name: 'Designer', type: 'DESIGNER', description: 'UI/UX design and review', tools: ['figma', 'design_review'] },
-          { name: 'Analyst', type: 'ANALYST', description: 'Data analysis and visualization', tools: ['database_query', 'visualization'] },
-          { name: 'Writer', type: 'WRITER', description: 'Content creation and editing', tools: ['grammar_check', 'style_guide'] },
-          { name: 'Planner', type: 'PLANNER', description: 'Project planning and task breakdown', tools: ['task_breakdown', 'timeline_estimation'] },
-        ].map(agent => (
-          <div key={agent.type} className="p-4 border rounded-lg hover:border-primary/50 transition-colors">
-            <div className="flex items-start justify-between mb-2">
-              <h3 className="font-semibold">{agent.name}</h3>
-              <span className="text-xs text-muted-foreground">{agent.type}</span>
-            </div>
-            <p className="text-sm text-muted-foreground mb-3">{agent.description}</p>
-            <div className="flex flex-wrap gap-1">
-              {agent.tools.map(tool => (
-                <span key={tool} className="px-2 py-0.5 text-xs bg-muted rounded">{tool}</span>
-              ))}
-            </div>
-          </div>
-        ))}
-      </div>
-    </div>
-  );
-}
-
 function TeamsView() {
+  const [teams, setTeams] = useState<any[]>([]);
+  const [name, setName] = useState('');
+  const [description, setDescription] = useState('');
+  const [memberEmail, setMemberEmail] = useState('');
+  const [selected, setSelected] = useState<string | null>(null);
+
+  useEffect(() => {
+    try {
+      const raw = localStorage.getItem('teamily_teams');
+      if (raw) setTeams(JSON.parse(raw));
+    } catch {}
+  }, []);
+
+  const persist = (next: any[]) => {
+    setTeams(next);
+    localStorage.setItem('teamily_teams', JSON.stringify(next));
+  };
+
+  const createTeam = () => {
+    if (!name.trim()) return;
+    const team = { id: Date.now().toString(), name: name.trim(), description: description.trim(), members: [{ email: 'you@local', role: 'Owner' }], createdAt: new Date().toISOString() };
+    persist([team, ...teams]);
+    setName(''); setDescription(''); setSelected(team.id);
+  };
+
+  const addMember = () => {
+    if (!selected || !memberEmail.trim()) return;
+    persist(teams.map(t => t.id === selected ? { ...t, members: [...(t.members||[]), { email: memberEmail.trim(), role: 'Member' }] } : t));
+    setMemberEmail('');
+  };
+
+  const removeTeam = (id: string) => {
+    if (!confirm('Delete this team?')) return;
+    const next = teams.filter(t => t.id !== id);
+    persist(next);
+    if (selected === id) setSelected(null);
+  };
+
+  const selectedTeam = teams.find(t => t.id === selected) || teams[0] || null;
+
   return (
     <div className="flex-1 flex flex-col p-6 overflow-y-auto">
       <div className="flex items-center justify-between mb-6">
-        <h2 className="text-2xl font-bold">Teams</h2>
-        <button className="px-4 py-2 bg-primary text-primary-foreground rounded-lg">
-          Create Team
-        </button>
+        <div>
+          <h2 className="text-2xl font-bold">Teams</h2>
+          <p className="text-sm text-muted-foreground">Create teams, track members, and share invite links (local workspace mode).</p>
+        </div>
       </div>
-      <div className="text-center py-12 text-muted-foreground">
-        No teams yet. Create your first team to start collaborating.
+
+      <div className="grid gap-6 lg:grid-cols-[320px_1fr]">
+        <div className="space-y-4">
+          <div className="p-4 border rounded-xl bg-card space-y-3">
+            <h3 className="font-semibold">Create Team</h3>
+            <input value={name} onChange={e => setName(e.target.value)} placeholder="Team name" className="w-full px-3 py-2 border rounded-lg bg-background" />
+            <input value={description} onChange={e => setDescription(e.target.value)} placeholder="Description" className="w-full px-3 py-2 border rounded-lg bg-background" />
+            <button onClick={createTeam} className="w-full px-4 py-2 bg-primary text-primary-foreground rounded-lg">Create Team</button>
+          </div>
+          <div className="space-y-2">
+            {teams.length === 0 && <div className="p-4 border rounded-xl text-sm text-muted-foreground">No teams yet.</div>}
+            {teams.map(team => (
+              <button key={team.id} onClick={() => setSelected(team.id)} className={`w-full text-left p-4 border rounded-xl ${selectedTeam?.id===team.id ? 'border-primary bg-primary/5' : 'bg-card hover:bg-accent/30'}`}>
+                <div className="font-medium">{team.name}</div>
+                <div className="text-xs text-muted-foreground">{(team.members||[]).length} members</div>
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="p-4 border rounded-xl bg-card min-h-[240px]">
+          {!selectedTeam ? (
+            <div className="text-muted-foreground">Select or create a team.</div>
+          ) : (
+            <div className="space-y-4">
+              <div className="flex items-start justify-between gap-4">
+                <div>
+                  <h3 className="text-xl font-semibold">{selectedTeam.name}</h3>
+                  <p className="text-sm text-muted-foreground">{selectedTeam.description || 'No description'}</p>
+                </div>
+                <button onClick={() => removeTeam(selectedTeam.id)} className="px-3 py-2 border rounded-lg hover:bg-red-50 text-red-600">Delete</button>
+              </div>
+              <div>
+                <h4 className="font-medium mb-2">Members</h4>
+                <div className="space-y-2 mb-3">
+                  {(selectedTeam.members||[]).map((m: any, i: number) => (
+                    <div key={i} className="flex items-center justify-between p-2 border rounded-lg">
+                      <span className="text-sm">{m.email}</span>
+                      <span className="text-xs text-muted-foreground">{m.role}</span>
+                    </div>
+                  ))}
+                </div>
+                <div className="flex gap-2">
+                  <input value={memberEmail} onChange={e => setMemberEmail(e.target.value)} placeholder="member@email.com" className="flex-1 px-3 py-2 border rounded-lg bg-background" />
+                  <button onClick={addMember} className="px-4 py-2 border rounded-lg hover:bg-accent">Add</button>
+                </div>
+              </div>
+              <div className="p-3 bg-muted rounded-lg">
+                <div className="text-sm font-medium mb-1">Invite link (local)</div>
+                <div className="flex gap-2">
+                  <input readOnly value={`https://teamily.local/invite/${selectedTeam.id}`} className="flex-1 px-3 py-2 border rounded-lg bg-background text-sm" />
+                  <button onClick={() => navigator.clipboard.writeText(`https://teamily.local/invite/${selectedTeam.id}`)} className="px-3 py-2 border rounded-lg hover:bg-accent">Copy</button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
@@ -368,101 +438,153 @@ function TeamsView() {
 
 
 function DashboardHome({ onNavigate }: { onNavigate: (view: string) => void }) {
-  const stats = [
-    { label: 'Active Chats', value: '4', icon: '💬', color: 'bg-blue-500/10 text-blue-600' },
-    { label: 'Artifacts', value: '12', icon: '📄', color: 'bg-green-500/10 text-green-600' },
-    { label: 'Team Members', value: '8', icon: '👥', color: 'bg-purple-500/10 text-purple-600' },
-    { label: 'AI Agents', value: '6', icon: '🤖', color: 'bg-orange-500/10 text-orange-600' },
-  ];
+  const [stats, setStats] = useState([
+    { label: 'Active Chats', value: '—', icon: '💬', color: 'from-blue-500/15 to-blue-500/5 text-blue-600' },
+    { label: 'Artifacts', value: '—', icon: '📄', color: 'from-emerald-500/15 to-emerald-500/5 text-emerald-600' },
+    { label: 'Memories', value: '—', icon: '🧠', color: 'from-violet-500/15 to-violet-500/5 text-violet-600' },
+    { label: 'AI Agents', value: '—', icon: '🤖', color: 'from-orange-500/15 to-orange-500/5 text-orange-600' },
+  ]);
+  const [recentActivity, setRecentActivity] = useState<any[]>([
+    { title: 'Welcome to Teamily AI', time: 'Just now', type: 'memory' },
+  ]);
+  const [loading, setLoading] = useState(true);
 
-  const recentActivity = [
-    { title: 'New message in Project Alpha', time: '2 min ago', type: 'chat' },
-    { title: 'Artifact "Design Doc" updated', time: '15 min ago', type: 'artifact' },
-    { title: 'Agent Researcher completed task', time: '1 hour ago', type: 'agent' },
-    { title: 'New team member added', time: '2 hours ago', type: 'team' },
-    { title: 'Memory extracted from chat', time: '3 hours ago', type: 'memory' },
-  ];
+  const load = async () => {
+    setLoading(true);
+    try {
+      const [chatsRes, artifactsRes, agentsRes, memoryRes] = await Promise.all([
+        fetch('/api/chats'), fetch('/api/artifacts'), fetch('/api/agents'), fetch('/api/memory?limit=5'),
+      ]);
+      const [chats, artifacts, agents, memories] = await Promise.all([
+        chatsRes.ok ? chatsRes.json() : [], artifactsRes.ok ? artifactsRes.json() : [],
+        agentsRes.ok ? agentsRes.json() : [], memoryRes.ok ? memoryRes.json() : [],
+      ]);
+      setStats([
+        { label: 'Active Chats', value: String(Array.isArray(chats) ? chats.length : 0), icon: '💬', color: 'from-blue-500/15 to-blue-500/5 text-blue-600' },
+        { label: 'Artifacts', value: String(Array.isArray(artifacts) ? artifacts.length : 0), icon: '📄', color: 'from-emerald-500/15 to-emerald-500/5 text-emerald-600' },
+        { label: 'Memories', value: String(Array.isArray(memories) ? memories.length : 0), icon: '🧠', color: 'from-violet-500/15 to-violet-500/5 text-violet-600' },
+        { label: 'AI Agents', value: String(Array.isArray(agents) ? agents.length : 0), icon: '🤖', color: 'from-orange-500/15 to-orange-500/5 text-orange-600' },
+      ]);
+      const activity: any[] = [];
+      if (Array.isArray(chats)) chats.slice(0, 2).forEach((c: any) => activity.push({ title: `Chat: ${c.name || 'Untitled'}`, time: new Date(c.updatedAt || Date.now()).toLocaleString(), type: 'chat' }));
+      if (Array.isArray(artifacts)) artifacts.slice(0, 2).forEach((a: any) => activity.push({ title: `Artifact: ${a.title}`, time: new Date(a.updatedAt || Date.now()).toLocaleString(), type: 'artifact' }));
+      if (Array.isArray(memories)) memories.slice(0, 2).forEach((m: any) => activity.push({ title: `Memory: ${(m.content || '').slice(0, 60)}`, time: new Date(m.createdAt || Date.now()).toLocaleString(), type: 'memory' }));
+      if (activity.length) setRecentActivity(activity.slice(0, 6));
+    } catch {} finally { setLoading(false); }
+  };
+
+  useEffect(() => { load(); }, []);
 
   const quickActions = [
-    { label: 'New Chat', icon: '💬', action: () => onNavigate('chats') },
-    { label: 'New Artifact', icon: '📄', action: () => onNavigate('artifacts') },
-    { label: 'View Agents', icon: '🤖', action: () => onNavigate('agents') },
-    { label: 'Settings', icon: '⚙️', action: () => onNavigate('settings') },
+    { label: 'Start Chat', desc: 'Message your team and agents', icon: '💬', action: () => onNavigate('chats') },
+    { label: 'Create Artifact', desc: 'Docs, code, and more', icon: '📄', action: () => onNavigate('artifacts') },
+    { label: 'Run Agents', desc: 'Test and manage AI agents', icon: '🤖', action: () => onNavigate('agents') },
+    { label: 'Open Memory', desc: 'Explore your second brain', icon: '🧠', action: () => onNavigate('brain') },
+  ];
+
+  const futures = [
+    { title: 'Live Presence', desc: 'See who is online and typing in real time.', badge: 'Next' },
+    { title: 'Collaborative Editor', desc: 'Yjs-powered multi-user editing for artifacts.', badge: 'Next' },
+    { title: 'Automations', desc: 'Schedule tasks and trigger workflows automatically.', badge: 'Planned' },
   ];
 
   return (
-    <div className="flex-1 overflow-y-auto p-6">
-      <div className="max-w-6xl mx-auto space-y-6">
-        {/* Welcome */}
-        <div className="bg-gradient-to-r from-primary/10 to-primary/5 rounded-2xl p-6 border border-primary/20">
-          <h2 className="text-2xl font-bold mb-2">Welcome back! 👋</h2>
-          <p className="text-muted-foreground">Here's what's happening with your team today.</p>
+    <div className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
+      <div className="max-w-7xl mx-auto space-y-6">
+        <div className="relative overflow-hidden rounded-3xl border bg-card/80 backdrop-blur p-6 md:p-8 shadow-sm">
+          <div className="absolute inset-0 bg-gradient-to-r from-primary/10 via-violet-500/10 to-fuchsia-500/10" />
+          <div className="relative flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+            <div>
+              <div className="inline-flex items-center gap-2 rounded-full border bg-background/70 px-3 py-1 text-xs text-muted-foreground mb-3">
+                <span className="w-2 h-2 rounded-full bg-emerald-500" /> Workspace live
+              </div>
+              <h2 className="text-3xl font-bold tracking-tight mb-2">Welcome back 👋</h2>
+              <p className="text-muted-foreground max-w-2xl">Your AI team workspace is ready. Chat with agents, build artifacts, and grow your team memory from one modern dashboard.</p>
+            </div>
+            <div className="flex gap-2">
+              <button onClick={load} className="px-4 py-2 rounded-xl border bg-background hover:bg-accent text-sm">{loading ? 'Refreshing...' : 'Refresh'}</button>
+              <button onClick={() => onNavigate('settings')} className="px-4 py-2 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-sm">Settings</button>
+            </div>
+          </div>
         </div>
 
-        {/* Stats */}
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
+        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
           {stats.map((stat, i) => (
-            <div key={i} className="bg-card border rounded-xl p-4 hover:shadow-md transition-shadow">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-2xl">{stat.icon}</span>
-                <span className={`px-2 py-1 rounded-lg text-xs font-medium ${stat.color}`}>
-                  {stat.value}
-                </span>
+            <div key={i} className="bg-card/80 backdrop-blur border rounded-2xl p-4 hover:shadow-md transition-all hover:-translate-y-0.5">
+              <div className="flex items-center justify-between mb-3">
+                <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${stat.color} flex items-center justify-center text-lg`}>{stat.icon}</div>
+                <span className="text-xs text-muted-foreground">Live</span>
               </div>
+              <p className="text-2xl font-bold">{stat.value}</p>
               <p className="text-sm text-muted-foreground">{stat.label}</p>
             </div>
           ))}
         </div>
 
-        {/* Quick Actions */}
-        <div>
-          <h3 className="text-lg font-semibold mb-3">Quick Actions</h3>
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-            {quickActions.map((action, i) => (
-              <button
-                key={i}
-                onClick={action.action}
-                className="flex items-center gap-3 p-4 bg-card border rounded-xl hover:bg-accent hover:border-primary/50 transition-all"
-              >
-                <span className="text-2xl">{action.icon}</span>
-                <span className="font-medium">{action.label}</span>
-              </button>
-            ))}
+        <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
+          <div className="bg-card/80 backdrop-blur border rounded-2xl p-5">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="font-semibold text-lg">Quick Actions</h3>
+                <p className="text-sm text-muted-foreground">Jump into the most used areas</p>
+              </div>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3">
+              {quickActions.map((action, i) => (
+                <button key={i} onClick={action.action} className="group text-left p-4 rounded-2xl border bg-background hover:bg-accent/40 hover:border-primary/30 transition-all">
+                  <div className="flex items-start gap-3">
+                    <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-lg">{action.icon}</div>
+                    <div>
+                      <div className="font-medium group-hover:text-primary transition-colors">{action.label}</div>
+                      <div className="text-sm text-muted-foreground">{action.desc}</div>
+                    </div>
+                  </div>
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="bg-card/80 backdrop-blur border rounded-2xl p-5">
+            <div className="flex items-center justify-between mb-4">
+              <div>
+                <h3 className="font-semibold text-lg">Recent Activity</h3>
+                <p className="text-sm text-muted-foreground">Latest updates from your workspace</p>
+              </div>
+            </div>
+            <div className="space-y-3">
+              {recentActivity.map((item, i) => (
+                <div key={i} className="flex items-start gap-3 p-3 rounded-xl hover:bg-muted/50 transition-colors">
+                  <div className="w-9 h-9 rounded-xl bg-muted flex items-center justify-center text-sm">
+                    {item.type === 'chat' ? '💬' : item.type === 'artifact' ? '📄' : item.type === 'agent' ? '🤖' : item.type === 'team' ? '👥' : '🧠'}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-sm font-medium truncate">{item.title}</p>
+                    <p className="text-xs text-muted-foreground">{item.time}</p>
+                  </div>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
 
-        {/* Recent Activity */}
-        <div>
-          <h3 className="text-lg font-semibold mb-3">Recent Activity</h3>
-          <div className="bg-card border rounded-xl divide-y divide-border">
-            {recentActivity.map((activity, i) => (
-              <div key={i} className="flex items-center gap-3 p-4 hover:bg-accent/50 transition-colors">
-                <div className="w-8 h-8 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-                  <span className="text-sm">
-                    {activity.type === 'chat' ? '💬' : activity.type === 'artifact' ? '📄' : activity.type === 'agent' ? '🤖' : activity.type === 'team' ? '👥' : '🧠'}
-                  </span>
+        <div className="bg-card/80 backdrop-blur border rounded-2xl p-5">
+          <div className="flex items-center justify-between mb-4">
+            <div>
+              <h3 className="font-semibold text-lg">Futures & Coming Next</h3>
+              <p className="text-sm text-muted-foreground">Upcoming improvements planned for Teamily AI</p>
+            </div>
+            <button onClick={() => onNavigate('docs')} className="text-sm text-primary hover:underline">View roadmap</button>
+          </div>
+          <div className="grid gap-3 md:grid-cols-3">
+            {futures.map((f) => (
+              <div key={f.title} className="rounded-2xl border bg-gradient-to-b from-muted/30 to-background p-4">
+                <div className="flex items-center justify-between mb-2">
+                  <h4 className="font-medium">{f.title}</h4>
+                  <span className={`text-[10px] px-2 py-1 rounded-full border ${f.badge === 'Next' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-blue-50 text-blue-700 border-blue-200'}`}>{f.badge}</span>
                 </div>
-                <div className="flex-1 min-w-0">
-                  <p className="text-sm font-medium truncate">{activity.title}</p>
-                  <p className="text-xs text-muted-foreground">{activity.time}</p>
-                </div>
+                <p className="text-sm text-muted-foreground">{f.desc}</p>
               </div>
             ))}
-          </div>
-        </div>
-
-        {/* AI Assistant Promo */}
-        <div className="bg-gradient-to-r from-purple-500/10 to-blue-500/10 rounded-2xl p-6 border border-purple-500/20">
-          <div className="flex items-center gap-4">
-            <div className="w-12 h-12 rounded-full bg-primary flex items-center justify-center">
-              <svg className="w-6 h-6 text-primary-foreground" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9.75 17L9 20l-1 1h8l-1-1-.75-3M3 13h18M5 17h14a2 2 0 002-2V5a2 2 0 00-2-2H5a2 2 0 00-2 2v10a2 2 0 002 2z" />
-              </svg>
-            </div>
-            <div className="flex-1">
-              <h3 className="font-semibold">Ask Jarvis AI</h3>
-              <p className="text-sm text-muted-foreground">Your personal AI assistant is ready to help. Click the button in the bottom-right corner.</p>
-            </div>
           </div>
         </div>
       </div>

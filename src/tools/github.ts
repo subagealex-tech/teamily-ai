@@ -59,7 +59,11 @@ export const githubListIssuesTool: Tool = {
   },
   execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
     try {
-      const { owner, repo, state = 'open', labels, perPage = 30 } = input;
+      const owner = String(input.owner);
+      const repo = String(input.repo);
+      const state = String(input.state ?? 'open');
+      const labels = typeof input.labels === 'string' ? input.labels : undefined;
+      const perPage = Number(input.perPage ?? 30);
       const params = new URLSearchParams({ state, per_page: String(perPage) });
       if (labels) params.append('labels', labels);
       

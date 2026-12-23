@@ -103,6 +103,11 @@ const Icons = {
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
     </svg>
   ),
+  Plus: (
+    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 4v16m8-8H4" />
+    </svg>
+  ),
 };
 
 export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
@@ -110,9 +115,37 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
   const [newChatName, setNewChatName] = useState('');
   const [messages, setMessages] = useState<Message[]>([]);
   const [input, setInput] = useState('');
+  const [messageSearch, setMessageSearch] = useState('');
+  const [showFutures, setShowFutures] = useState(false);
 
-  const createNewChat = () => {
+  const createNewChat = async () => {
     if (!newChatName.trim()) return;
+    try {
+      const res = await fetch('/api/chats', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ name: newChatName, type: 'GROUP' }),
+      });
+      if (res.ok) {
+        const chat = await res.json();
+        const mapped = {
+          id: chat.id,
+          name: chat.name || newChatName,
+          type: chat.type || 'GROUP',
+          lastMessage: 'No messages yet',
+          updatedAt: 'Just now',
+          unread: 0,
+          participants: (chat.participants || []).map((p: any) => p.user?.name || p.agent?.name || 'You'),
+          agentIds: (chat.participants || []).filter((p: any) => p.agentId).map((p: any) => p.agentId),
+        };
+        setChats((prev: any) => [mapped, ...prev]);
+        setNewChatName('');
+        setShowNewChat(false);
+        onSelectChat(chat.id);
+        return;
+      }
+    } catch {}
+    // fallback local
     const newChat = {
       id: Date.now().toString(),
       name: newChatName,
@@ -121,8 +154,9 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
       updatedAt: 'Just now',
       unread: 0,
       participants: ['You'],
+      agentIds: [],
     };
-    setChats(prev => [newChat, ...prev]);
+    setChats((prev: any) => [newChat, ...prev]);
     setNewChatName('');
     setShowNewChat(false);
     onSelectChat(newChat.id);
@@ -150,11 +184,57 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
   };
 
   useEffect(() => {
-    if (selectedChatId) {
-      setMessages(mockMessages[selectedChatId] || []);
-    } else {
-      setMessages([]);
-    }
+    // Load chats from API (best effort)
+    (async () => {
+      try {
+        const res = await fetch('/api/chats');
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data) && data.length > 0) {
+          const mapped = data.map((c: any) => ({
+            id: c.id,
+            name: c.name || 'Untitled chat',
+            type: c.type || 'GROUP',
+            lastMessage: c.messages?.[0]?.content || 'No messages yet',
+            updatedAt: c.updatedAt ? new Date(c.updatedAt).toLocaleString() : '',
+            unread: 0,
+            participants: (c.participants || []).map((p: any) => p.user?.name || p.agent?.name || 'Unknown'),
+            agentIds: (c.participants || []).filter((p: any) => p.agentId).map((p: any) => p.agentId),
+          }));
+          setChats(mapped);
+          if (!selectedChatId) onSelectChat(mapped[0].id);
+        }
+      } catch {
+        // keep mock chats
+      }
+    })();
+  }, []);
+
+  useEffect(() => {
+    if (!selectedChatId) { setMessages([]); return; }
+    (async () => {
+      try {
+        const res = await fetch(`/api/chats/${selectedChatId}/messages`);
+        if (!res.ok) { setMessages(mockMessages[selectedChatId] || []); return; }
+        const data = await res.json();
+        const msgs = (data.messages || []).map((m: any) => ({
+          id: m.id,
+          chatId: m.chatId,
+          senderId: m.senderId,
+          agentId: m.agentId,
+          role: m.role,
+          content: m.content,
+          contentType: m.contentType || 'TEXT',
+          metadata: m.metadata || {},
+          createdAt: m.createdAt,
+          sender: m.sender ? { id: m.sender.id, name: m.sender.name || 'User' } : undefined,
+          agent: m.agent ? { id: m.agent.id, name: m.agent.name, type: m.agent.type } : undefined,
+        }));
+        setMessages(msgs);
+      } catch {
+        setMessages(mockMessages[selectedChatId] || []);
+      }
+    })();
     scrollToBottom();
   }, [selectedChatId]);
 
@@ -170,12 +250,13 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
     e.preventDefault();
     if (!input.trim() || !selectedChatId) return;
 
+    const content = input;
     const newMessage: Message = {
       id: Date.now().toString(),
       chatId: selectedChatId,
       senderId: 'current-user',
       role: 'USER',
-      content: input,
+      content,
       contentType: 'TEXT',
       metadata: {},
       createdAt: new Date().toISOString(),
@@ -186,23 +267,98 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
     setInput('');
     setIsLoading(true);
 
-    setTimeout(() => {
+    try {
+      // Persist message (best effort)
+      fetch(`/api/chats/${selectedChatId}/messages`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ content, contentType: 'TEXT' }),
+      }).catch(() => {});
+
+      // Find an agent for this chat (from loaded chat metadata) or fall back to jarvis
+      const chat = (chats as any[]).find(c => c.id === selectedChatId);
+      const agentId = chat?.agentIds?.[0];
+
+      if (agentId) {
+        const res = await fetch('/api/agents/execute', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ agentId, message: content, chatId: selectedChatId, stream: true }),
+        });
+
+        if (res.ok && res.body) {
+          const reader = res.body.getReader();
+          const decoder = new TextDecoder();
+          let assistantText = '';
+          const assistantId = (Date.now() + 1).toString();
+          setMessages(prev => [...prev, {
+            id: assistantId, chatId: selectedChatId, agentId, role: 'ASSISTANT', content: '', contentType: 'TEXT', metadata: {}, createdAt: new Date().toISOString(), agent: { id: agentId, name: 'Agent', type: 'ASSISTANT' }
+          }]);
+          let buffer = '';
+          while (true) {
+            const { value, done } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const parts = buffer.split('\n\n');
+            buffer = parts.pop() || '';
+            for (const part of parts) {
+              const line = part.trim();
+              if (!line.startsWith('data:')) continue;
+              try {
+                const payload = JSON.parse(line.slice(5).trim());
+                if (payload.type === 'token') {
+                  assistantText += payload.token;
+                  setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: assistantText } : m));
+                } else if (payload.type === 'done' && payload.content && !assistantText) {
+                  assistantText = payload.content;
+                  setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: assistantText } : m));
+                }
+              } catch {}
+            }
+          }
+          if (!assistantText) {
+            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: 'No response received.' } : m));
+          }
+          return;
+        }
+      }
+
+      // Fallback to Jarvis endpoint
+      const res = await fetch('/api/jarvis', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message: content, history: messages }),
+      });
+      const data = await res.json();
       const agentResponse: Message = {
         id: (Date.now() + 1).toString(),
         chatId: selectedChatId,
         agentId: 'agent1',
         role: 'ASSISTANT',
-        content: `I'll help you with: "${input}". Let me work on that.`,
+        content: data.response || 'I received your message. How can I help you further?',
+        contentType: 'TEXT',
+        metadata: { suggestions: data.suggestions || [] },
+        createdAt: new Date().toISOString(),
+        agent: { id: 'agent1', name: 'Jarvis', type: 'COORDINATOR' },
+      };
+      setMessages(prev => [...prev, agentResponse]);
+    } catch {
+      const agentResponse: Message = {
+        id: (Date.now() + 1).toString(),
+        chatId: selectedChatId,
+        agentId: 'agent1',
+        role: 'ASSISTANT',
+        content: 'I received your message. I am processing your request. How can I assist you further?',
         contentType: 'TEXT',
         metadata: {},
         createdAt: new Date().toISOString(),
-        agent: { id: 'agent1', name: 'Researcher', type: 'RESEARCHER' },
+        agent: { id: 'agent1', name: 'Assistant', type: 'ASSISTANT' },
       };
       setMessages(prev => [...prev, agentResponse]);
+    } finally {
       setIsLoading(false);
-    }, 1500);
+    }
   };
-
   const handleKeyDown = (e: React.KeyboardEvent) => {
     if (e.key === 'Enter' && !e.shiftKey) {
       e.preventDefault();
@@ -212,63 +368,84 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
 
   if (!selectedChatId) {
     return (
-      <div className="flex-1 flex flex-col bg-background">
-        <div className="p-4 border-b border-border">
-          <h2 className="text-lg font-semibold">Chats</h2>
-          <p className="text-sm text-muted-foreground">Select a conversation to start messaging</p>
-        </div>
-        <div className="flex-1 overflow-y-auto p-4 space-y-2">
-          {chats.map(chat => (
-            <button
-              key={chat.id}
-              onClick={() => onSelectChat(chat.id)}
-              className="w-full flex items-center gap-3 p-3 rounded-lg border border-border hover:bg-accent transition-colors text-left"
-            >
-              <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-                {chat.type === 'DIRECT' ? Icons.User : chat.type === 'CHANNEL' ? Icons.Hash : Icons.Users}
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="flex items-center justify-between">
-                  <h3 className="font-medium truncate">{chat.name}</h3>
-                  <span className="text-xs text-muted-foreground">{chat.updatedAt}</span>
-                </div>
-                <p className="text-sm text-muted-foreground truncate">{chat.lastMessage}</p>
-              </div>
-              {chat.unread > 0 && (
-                <span className="px-2 py-0.5 text-xs bg-primary text-primary-foreground rounded-full">
-                  {chat.unread}
-                </span>
-              )}
+      <div className="flex-1 flex flex-col bg-gradient-to-b from-background to-muted/20">
+        <div className="p-5 md:p-6 border-b border-border/80 bg-card/60 backdrop-blur">
+          <div className="max-w-5xl mx-auto flex items-center justify-between gap-4">
+            <div>
+              <h2 className="text-2xl font-bold tracking-tight">Chats</h2>
+              <p className="text-sm text-muted-foreground">Message your team, run AI agents, and keep work moving.</p>
+            </div>
+            <button onClick={() => setShowNewChat(true)} className="px-4 py-2 bg-primary text-primary-foreground rounded-xl font-medium hover:bg-primary/90 transition-colors flex items-center gap-2">
+              {Icons.Plus}
+              New Chat
             </button>
-          ))}
+          </div>
         </div>
-        <div className="p-4 border-t border-border">
-          <button onClick={() => setShowNewChat(true)} className="w-full py-2 px-4 bg-primary text-primary-foreground rounded-lg font-medium hover:bg-primary/90 transition-colors flex items-center justify-center gap-2">
-            {Icons.Plus}
-            New Chat
-          </button>
+
+        <div className="flex-1 overflow-y-auto p-4 md:p-6">
+          <div className="max-w-5xl mx-auto grid gap-6 lg:grid-cols-[1.5fr_1fr]">
+            <div className="space-y-3">
+              {chats.map(chat => (
+                <button
+                  key={chat.id}
+                  onClick={() => onSelectChat(chat.id)}
+                  className="w-full flex items-center gap-3 p-4 rounded-2xl border bg-card/80 hover:bg-accent/40 hover:border-primary/20 transition-all text-left shadow-sm"
+                >
+                  <div className="w-11 h-11 rounded-xl bg-gradient-to-br from-primary/15 to-violet-500/15 border flex items-center justify-center flex-shrink-0">
+                    {chat.type === 'DIRECT' ? Icons.User : chat.type === 'CHANNEL' ? Icons.Hash : Icons.Users}
+                  </div>
+                  <div className="flex-1 min-w-0">
+                    <div className="flex items-center justify-between gap-3">
+                      <h3 className="font-medium truncate">{chat.name}</h3>
+                      <span className="text-xs text-muted-foreground whitespace-nowrap">{chat.updatedAt}</span>
+                    </div>
+                    <p className="text-sm text-muted-foreground truncate">{chat.lastMessage}</p>
+                  </div>
+                  {chat.unread > 0 && (
+                    <span className="px-2 py-0.5 text-xs bg-primary text-primary-foreground rounded-full">{chat.unread}</span>
+                  )}
+                </button>
+              ))}
+              {chats.length === 0 && (
+                <div className="p-10 border rounded-2xl bg-card text-center text-muted-foreground">No chats yet. Create one to get started.</div>
+              )}
+            </div>
+
+            <div className="space-y-4">
+              <div className="p-5 border rounded-2xl bg-card/80">
+                <h3 className="font-semibold mb-2">Futures (Coming Soon)</h3>
+                <div className="space-y-2 text-sm text-muted-foreground">
+                  <div className="p-3 rounded-xl bg-muted/50 border">• Realtime presence & typing indicators</div>
+                  <div className="p-3 rounded-xl bg-muted/50 border">• Voice messages and file uploads</div>
+                  <div className="p-3 rounded-xl bg-muted/50 border">• Chat summaries & action-item extraction</div>
+                  <div className="p-3 rounded-xl bg-muted/50 border">• Pin messages and thread replies</div>
+                </div>
+              </div>
+              <div className="p-5 border rounded-2xl bg-card/80">
+                <h3 className="font-semibold mb-2">Quick Tips</h3>
+                <p className="text-sm text-muted-foreground">Use the chat input to ask for plans, code help, summaries, or drafts. Agent replies stream in real time when available.</p>
+              </div>
+            </div>
+          </div>
         </div>
 
         {showNewChat && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
-            <div className="bg-card rounded-xl p-6 w-full max-w-md shadow-xl">
-              <h3 className="text-lg font-semibold mb-4">New Chat</h3>
+          <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm">
+            <div className="bg-card rounded-2xl p-6 w-full max-w-md shadow-xl border">
+              <h3 className="text-lg font-semibold mb-1">Create New Chat</h3>
+              <p className="text-sm text-muted-foreground mb-4">Start a new conversation for your team or project.</p>
               <input
                 type="text"
                 value={newChatName}
                 onChange={e => setNewChatName(e.target.value)}
                 placeholder="Chat name..."
-                className="w-full px-4 py-2.5 border border-input rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring mb-4"
+                className="w-full px-4 py-2.5 border border-input rounded-xl bg-background focus:outline-none focus:ring-2 focus:ring-ring mb-4"
                 onKeyDown={e => e.key === 'Enter' && createNewChat()}
                 autoFocus
               />
               <div className="flex gap-2 justify-end">
-                <button onClick={() => { setShowNewChat(false); setNewChatName(''); }} className="px-4 py-2 rounded-lg hover:bg-accent transition-colors">
-                  Cancel
-                </button>
-                <button onClick={createNewChat} disabled={!newChatName.trim()} className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 transition-colors disabled:opacity-50">
-                  Create
-                </button>
+                <button onClick={() => { setShowNewChat(false); setNewChatName(''); }} className="px-4 py-2 rounded-xl border hover:bg-accent transition-colors">Cancel</button>
+                <button onClick={createNewChat} disabled={!newChatName.trim()} className="px-4 py-2 bg-primary text-primary-foreground rounded-xl hover:bg-primary/90 transition-colors disabled:opacity-50">Create</button>
               </div>
             </div>
           </div>
@@ -280,42 +457,56 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
   const chat = chats.find(c => c.id === selectedChatId);
 
   return (
-    <div className="flex-1 flex flex-col h-full">
-      <div className="flex items-center justify-between px-4 py-3 border-b border-border bg-card">
+    <div className="flex-1 flex flex-col h-full bg-gradient-to-b from-background to-muted/20">
+      <div className="flex items-center justify-between px-4 md:px-5 py-3 border-b border-border/80 bg-card/70 backdrop-blur supports-[backdrop-filter]:bg-card/60">
         <div className="flex items-center gap-3 min-w-0">
-          <button onClick={() => onSelectChat(null)} className="p-1.5 rounded-lg hover:bg-accent transition-colors flex-shrink-0" title="Back to chats">
+          <button onClick={() => onSelectChat(null)} className="p-2 rounded-xl hover:bg-accent transition-colors flex-shrink-0" title="Back to chats">
             <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
               <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
             </svg>
           </button>
-          <div className="w-10 h-10 rounded-full bg-primary/10 flex items-center justify-center flex-shrink-0">
-            {chat?.type === 'DIRECT' ? (
-              Icons.User
-            ) : chat?.type === 'CHANNEL' ? (
-              Icons.Hash
-            ) : (
-              Icons.Users
-            )}
+          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary/20 to-violet-500/20 flex items-center justify-center flex-shrink-0 border">
+            {chat?.type === 'DIRECT' ? Icons.User : chat?.type === 'CHANNEL' ? Icons.Hash : Icons.Users}
           </div>
           <div className="min-w-0">
             <h3 className="font-semibold truncate">{chat?.name}</h3>
             <p className="text-xs text-muted-foreground truncate">
-              {chat?.participants.slice(0, 3).join(', ')}{chat?.participants.length > 3 ? ` +${chat.participants.length - 3} more` : ''}
+              {(chat?.participants || []).slice(0, 3).join(', ')}{(chat?.participants?.length || 0) > 3 ? ` +${(chat?.participants?.length || 0) - 3} more` : ''} • {messages.length} messages
             </p>
           </div>
         </div>
         <div className="flex items-center gap-2">
-          <button className="p-2 rounded-lg hover:bg-accent transition-colors" title="Add participants">
-            {Icons.UserPlus}
-          </button>
-          <button className="p-2 rounded-lg hover:bg-accent transition-colors" title="Chat info">
-            {Icons.Info}
-          </button>
+          <input value={messageSearch} onChange={e => setMessageSearch(e.target.value)} placeholder="Search messages" className="hidden md:block w-44 lg:w-64 px-3 py-2 text-sm border rounded-xl bg-background/80" />
+          <button onClick={() => setShowFutures(v => !v)} className="px-3 py-2 rounded-xl border hover:bg-accent text-sm">Futures</button>
+          <button onClick={exportChat} className="px-3 py-2 rounded-xl border hover:bg-accent text-sm">Export</button>
         </div>
       </div>
 
-      <div className="flex-1 overflow-y-auto p-4 space-y-4" role="log" aria-live="polite">
-        {messages.map(message => (
+      {showFutures && (
+        <div className="px-4 md:px-5 py-3 border-b bg-muted/30">
+          <div className="flex flex-wrap gap-2">
+            {[
+              {label:'Summarize (soon)', action: () => setInput('Summarize this conversation and list key decisions.')},
+              {label:'Action items (soon)', action: () => setInput('Extract action items with owners and deadlines from this chat.')},
+              {label:'Voice mode (future)', action: () => {}},
+              {label:'File upload (future)', action: () => {}},
+              {label:'Realtime presence (future)', action: () => {}},
+            ].map(f => (
+              <button key={f.label} onClick={f.action} className="px-3 py-1.5 text-xs rounded-full border bg-background hover:bg-accent">{f.label}</button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      <div className="flex-1 overflow-y-auto p-4 md:p-6 space-y-4" role="log" aria-live="polite">
+        {visibleMessages.length === 0 && !isLoading && (
+          <div className="max-w-xl mx-auto text-center py-12">
+            <div className="w-14 h-14 rounded-2xl bg-primary/10 flex items-center justify-center mx-auto mb-4">💬</div>
+            <h4 className="font-semibold mb-1">{messageSearch ? 'No matching messages' : 'Start the conversation'}</h4>
+            <p className="text-sm text-muted-foreground">{messageSearch ? 'Try a different search term.' : 'Ask a question, mention an agent, or use a quick prompt below.'}</p>
+          </div>
+        )}
+        {visibleMessages.map(message => (
           <MessageBubble key={message.id} message={message} isOwn={message.senderId === 'current-user'} />
         ))}
         {isLoading && <AgentThinkingIndicator />}
@@ -328,42 +519,48 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
         </div>
       )}
 
-      <div className="border-t border-border bg-card p-4">
+      <div className="border-t border-border/80 bg-card/70 backdrop-blur supports-[backdrop-filter]:bg-card/60 p-4 md:p-5">
+        <div className="max-w-4xl mx-auto">
+          <div className="flex flex-wrap gap-2 mb-3">
+            {quickPrompts.map((p) => (
+              <button key={p} type="button" onClick={() => setInput(p)} className="px-3 py-1.5 text-xs rounded-full border bg-background hover:bg-accent transition-colors">
+                {p}
+              </button>
+            ))}
+          </div>
         <form onSubmit={handleSend} className="flex flex-col gap-2">
           {showAttachments && (
-            <div className="flex items-center gap-2 p-2 bg-muted rounded-lg">
+            <div className="flex items-center gap-2 p-2 bg-muted rounded-xl border">
               <span className="text-xs text-muted-foreground">Attachments:</span>
-              <div className="flex gap-1">
+              <div className="flex gap-1 flex-wrap">
                 <button type="button" onClick={() => setInput(prev => prev + ' [File]')} className="p-1.5 rounded hover:bg-background" title="File">{Icons.FileText}</button>
                 <button type="button" onClick={() => setInput(prev => prev + ' ```code```')} className="p-1.5 rounded hover:bg-background" title="Code">{Icons.Code}</button>
                 <button type="button" onClick={() => setInput(prev => prev + ' [Image]')} className="p-1.5 rounded hover:bg-background" title="Image">{Icons.Image}</button>
                 <button type="button" onClick={() => setInput(prev => prev + ' 😊')} className="p-1.5 rounded hover:bg-background" title="Emoji">{Icons.Smile}</button>
-                <button type="button" onClick={() => setShowAttachments(false)} className="p-1.5 rounded hover:bg-background ml-auto" title="Close">
-                  {Icons.X}
-                </button>
+                <button type="button" onClick={() => setShowAttachments(false)} className="p-1.5 rounded hover:bg-background ml-auto" title="Close">{Icons.X}</button>
               </div>
             </div>
           )}
 
-          <div className="flex items-end gap-2">
+          <div className="flex items-end gap-2 rounded-2xl border bg-background p-2 shadow-sm">
             <textarea
               ref={inputRef}
               value={input}
               onChange={e => setInput(e.target.value)}
               onKeyDown={handleKeyDown}
               placeholder="Message @agent or type / for commands..."
-              className="flex-1 min-h-[44px] max-h-48 px-4 py-2.5 border border-input rounded-xl resize-none focus:outline-none focus:ring-2 focus:ring-ring focus:border-transparent bg-background"
+              className="flex-1 min-h-[44px] max-h-48 px-3 py-2.5 rounded-xl resize-none focus:outline-none bg-transparent"
               rows={1}
               style={{ lineHeight: '1.5' }}
             />
             <div className="flex items-center gap-1 p-1">
-              <button type="button" onClick={() => setShowAttachments(!showAttachments)} className="p-2 rounded-lg hover:bg-accent transition-colors" title="Attach">
+              <button type="button" onClick={() => setShowAttachments(!showAttachments)} className="p-2 rounded-xl hover:bg-accent transition-colors" title="Attach">
                 {Icons.Paperclip}
               </button>
-              <button type="button" className="p-2 rounded-lg hover:bg-accent transition-colors" title="Voice message">
+              <button type="button" className="p-2 rounded-xl hover:bg-accent transition-colors" title="Voice message (future)">
                 {Icons.Mic}
               </button>
-              <button type="submit" disabled={!input.trim() || isLoading} className="p-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
+              <button type="submit" disabled={!input.trim() || isLoading} className="p-2 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
                 {Icons.Send}
               </button>
             </div>
@@ -372,6 +569,7 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
             Press Enter to send, Shift+Enter for new line. Type @ to mention agents.
           </p>
         </form>
+        </div>
       </div>
     </div>
   );
@@ -393,20 +591,20 @@ function MessageBubble({ message, isOwn }: { message: Message; isOwn: boolean })
           senderName?.charAt(0).toUpperCase()
         )}
       </div>
-      <div className={cn('flex-1 min-w-0 max-w-[70%]', isOwn && 'text-right')}>
+      <div className={cn('flex-1 min-w-0 max-w-[78%]', isOwn && 'text-right')}>
         <div className={cn('flex items-center gap-2 mb-1', isOwn && 'justify-end')}>
           {!isOwn && <span className="text-sm font-medium">{senderName}</span>}
           <span className="text-xs text-muted-foreground">
             {new Date(message.createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}
           </span>
           {isAgent && (
-            <span className="px-1.5 py-0.5 text-xs bg-purple-100 text-purple-700 rounded">
+            <span className="px-1.5 py-0.5 text-[10px] bg-purple-100 text-purple-700 dark:bg-purple-900/30 dark:text-purple-300 rounded-full border border-purple-200/60">
               {message.agent?.type}
             </span>
           )}
         </div>
-        <div className={cn('prose prose-sm max-w-none', isOwn ? 'text-right' : '')}>
-          <p className="whitespace-pre-wrap">{message.content}</p>
+        <div className={cn('inline-block px-4 py-3 rounded-2xl border shadow-sm text-left', isOwn ? 'bg-primary text-primary-foreground border-primary/20 rounded-br-md' : isAgent ? 'bg-card border-purple-200/60 dark:border-purple-800/40 rounded-bl-md' : 'bg-card rounded-bl-md')}>
+          <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>
         </div>
       </div>
     </div>

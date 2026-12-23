@@ -1,463 +1,228 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { cn } from '@/lib/utils';
 
-const sections = [
-  {
-    id: 'overview',
-    title: 'Overview',
-    content: `Teamily AI is a collaborative multi-agent platform that combines real-time messaging, AI-powered assistance, and collaborative artifact creation. It enables teams to work together with AI agents that can research, code, design, and analyze.`,
-  },
-  {
-    id: 'features',
-    title: 'Features',
-    content: `## Core Features
+type Snapshot = {
+  name: string;
+  version: string;
+  updatedAt: string;
+  pages: string[];
+  apiRoutes: string[];
+  recentChanges: { path: string; mtime: string }[];
+  envKeys: string[];
+  stats: { pageCount: number; apiCount: number };
+};
 
-### Multi-Participant Chat
-- Real-time messaging with WebSocket support
-- Group chats, direct messages, and channels
-- @mentions for AI agents
-- Typing indicators and read receipts
-- File attachments and emoji reactions
+const futures = [
+  { title: 'Real-time collaboration', desc: 'Live presence, typing indicators, and Socket.io-powered chat events.', status: 'Next' },
+  { title: 'Collaborative artifact editor', desc: 'Yjs + rich/code editor for true multi-user editing.', status: 'Next' },
+  { title: 'DB-backed Teams', desc: 'Teams/invites/roles stored in database with permissions.', status: 'Planned' },
+  { title: 'Knowledge ingestion', desc: 'Upload files/links and index them into memory/search.', status: 'Planned' },
+  { title: 'Automation workflows', desc: 'Webhook triggers, scheduled runs, and background jobs UI.', status: 'Planned' },
+  { title: 'Observability', desc: 'Agent run traces, tool-call logs, and error dashboards.', status: 'Planned' },
+];
 
-### AI Agents
-- Researcher - Web search and information gathering
-- Coder - Code generation and review
-- Designer - UI/UX design assistance
-- Analyst - Data analysis and insights
-- Writer - Content creation
-- Planner - Task planning and scheduling
-- Coordinator - Multi-agent orchestration
+const staticSections = [
+  { id: 'overview', title: 'Overview', body: `Teamily AI is a collaborative multi-agent workspace for chat, AI agents, artifacts, and shared memory.
 
-### Collaborative Artifacts
-- Documents, code, designs, spreadsheets
-- Presentations, kanban boards, whiteboards
-- Real-time collaborative editing with Yjs
-- Version control and history
-- Public/private sharing
+This documentation page includes a live project snapshot so it reflects current routes/APIs and recent code changes automatically.` },
+  { id: 'getting-started', title: 'Getting Started', body: `1. npm install
+2. cp .env.example .env (or configure .env)
+3. docker compose up -d postgres redis neo4j yjs-server
+4. npx prisma db push
+5. npm run dev
 
-### Living Memory
-- Persistent knowledge storage
-- Vector-based semantic search
-- Automatic memory extraction from conversations
-- Team and personal memory scopes
-- Importance scoring and tagging
-
-### Jarvis AI Assistant
-- Floating chat widget on all pages
-- Natural language interaction
-- Quick actions and suggestions
-- Context-aware responses
-- Voice input support
-
-### Settings & Configuration
-- Profile management
-- Notification preferences
-- Theme selection (System/Light/Dark)
-- API key management for external services
-- Free AI provider configuration (Groq, Hugging Face, OpenRouter, Ollama, Together AI)`,
-  },
-  {
-    id: 'architecture',
-    title: 'Architecture',
-    content: `## System Architecture
-
-### Frontend
-- **Next.js 15** - React framework with App Router
-- **Tailwind CSS** - Utility-first styling
-- **Radix UI** - Accessible component primitives
-- **Socket.io** - Real-time communication
-
-### Backend
-- **Next.js API Routes** - RESTful API endpoints
-- **Prisma ORM** - Database access layer
-- **PostgreSQL + pgvector** - Primary database with vector search
-- **Redis** - Caching and session management
-- **Neo4j** - Knowledge graph (optional)
-
-### AI Integration
-- **OpenAI** - GPT-4, GPT-3.5
-- **Anthropic** - Claude 3
-- **Groq** - Fast inference (free tier)
-- **Hugging Face** - Open source models (free)
-- **OpenRouter** - Multiple providers (free tier)
-- **Ollama** - Local models (free)
-
-### Real-time
-- **Socket.io** - WebSocket server for chat
-- **Yjs** - Collaborative editing (CRDT)
-- **Background workers** - Async task processing`,
-  },
-  {
-    id: 'api',
-    title: 'API Reference',
-    content: `## API Endpoints
-
-### Authentication
-- POST /api/auth/register - Create new user
-- POST /api/auth/[...nextauth] - NextAuth handlers
-
-### Chats
-- GET /api/chats - List user's chats
-- POST /api/chats - Create new chat
-- GET /api/chats/[id] - Get chat details
-- PUT /api/chats/[id] - Update chat
-- DELETE /api/chats/[id] - Delete chat
-- GET /api/chats/[id]/messages - Get messages
-- POST /api/chats/[id]/messages - Send message
-- GET /api/chats/[id]/participants - Get participants
-- POST /api/chats/[id]/participants - Add participant
-
-### Artifacts
-- GET /api/artifacts - List artifacts
-- POST /api/artifacts - Create artifact
-- GET /api/artifacts/[id] - Get artifact
-- PUT /api/artifacts/[id] - Update artifact
-- DELETE /api/artifacts/[id] - Delete artifact
-- GET /api/artifacts/[id]/collaborators - Get collaborators
-- POST /api/artifacts/[id]/collaborators - Add collaborator
-
-### Agents
-- GET /api/agents - List agents
-- POST /api/agents - Create agent
-
-### Memory
-- GET /api/memory - Search memories
-- POST /api/memory - Create memory
-
-### Jarvis AI
-- POST /api/jarvis - Chat with Jarvis assistant`,
-  },
-  {
-    id: 'changelog',
-    title: 'Changelog',
-    content: `## Recent Updates
-
-### v1.0.0 - Initial Release
-- Multi-participant chat with real-time messaging
-- AI agent integration (Researcher, Coder, Designer, Analyst, Writer, Planner, Coordinator)
-- Collaborative artifact studio with 8 artifact types
-- Living memory layer with vector search
-- Jarvis AI assistant widget
-- Settings with free AI provider configuration
-- Modern dashboard with stats and activity feed
-- Documentation page
-
-### Upcoming Features
-- Voice input and output
-- Advanced agent orchestration with LangGraph
-- Real-time collaborative editing with Yjs
-- Scheduled tasks and proactive execution
-- Webhook integrations
-- Mobile responsive design`,
-  },
-  {
-    id: 'diagram',
-    title: 'System Architecture',
-    content: 'INTERACTIVE_DIAGRAM',
-  },
-
-  {
-    id: 'getting-started',
-    title: 'Getting Started',
-    content: `## Getting Started
-
-### Prerequisites
-- Node.js 18+
-- Docker and Docker Compose
-- PostgreSQL 16 with pgvector
-
-### Installation
-
-1. Clone the repository
-2. Install dependencies: \`npm install\`
-3. Copy .env.example to .env and configure
-4. Start database services: \`docker compose up -d postgres redis neo4j\`
-5. Push database schema: \`npx prisma db push\`
-6. Start dev server: \`npm run dev\`
-
-### Default Credentials
-- Email: test@example.com
-- Password: password123
-
-### Free AI Providers
-Configure free AI providers in Settings → AI Providers:
-- **Groq** - Get free API key at console.groq.com
-- **Hugging Face** - Get free token at huggingface.co/settings/tokens
-- **OpenRouter** - Get free credits at openrouter.ai
-- **Ollama** - Run models locally, no API key needed
-- **Together AI** - Free credits on signup`,
-  },
+Useful commands:
+- npm run dev:infra
+- npm run typecheck
+- npm run check` },
+  { id: 'features', title: 'Features', body: `• Chat with persisted messages and agent responses
+• Agent execution API (SSE streaming)
+• Artifacts CRUD (create/open/edit/save/delete/download)
+• Memory/Second Brain (API-backed create/load/delete)
+• Settings (profile, preferences, API keys, theme, export)
+• Search API for chats/artifacts/memories` },
+  { id: 'troubleshooting', title: 'Troubleshooting', body: `If auth endpoints return 401: sign in first.
+If agents fail: configure provider API keys in Settings.
+If DB fails: ensure Postgres is running and DATABASE_URL is correct.
+If Prisma issues: run npx prisma generate && npx prisma db push.` },
 ];
 
 export default function DocsPage() {
-  const [activeSection, setActiveSection] = useState('overview');
+  const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState('');
+  const [active, setActive] = useState('overview');
 
-  const currentSection = sections.find(s => s.id === activeSection) || sections[0];
+  const load = async () => {
+    setLoading(true);
+    try {
+      const res = await fetch('/api/docs', { cache: 'no-store' });
+      if (res.ok) setSnapshot(await res.json());
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, []);
+
+  const filteredRecent = useMemo(() => {
+    const q = query.toLowerCase().trim();
+    const items = snapshot?.recentChanges || [];
+    if (!q) return items;
+    return items.filter(i => i.path.toLowerCase().includes(q));
+  }, [snapshot, query]);
+
+  const filteredRoutes = useMemo(() => {
+    const q = query.toLowerCase().trim();
+    const pages = snapshot?.pages || [];
+    const apis = snapshot?.apiRoutes || [];
+    if (!q) return { pages, apis };
+    return {
+      pages: pages.filter(p => p.toLowerCase().includes(q)),
+      apis: apis.filter(p => p.toLowerCase().includes(q)),
+    };
+  }, [snapshot, query]);
+
+  const activeSection = staticSections.find(s => s.id === active) || staticSections[0];
 
   return (
-    <div className="flex h-screen bg-gradient-to-br from-background via-background to-muted/20">
-      {/* Sidebar */}
-      <aside className="w-72 border-r border-border bg-card/50 backdrop-blur-sm p-6 overflow-y-auto">
-        <div className="flex items-center gap-3 mb-8">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-primary to-purple-600 flex items-center justify-center">
-            <svg className="w-5 h-5 text-white" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
-            </svg>
-          </div>
-          <div>
-            <h2 className="text-lg font-bold">Documentation</h2>
-            <p className="text-xs text-muted-foreground">Teamily AI Platform</p>
-          </div>
-        </div>
-        <nav className="space-y-1">
-          {sections.map(section => (
-            <button
-              key={section.id}
-              onClick={() => setActiveSection(section.id)}
-              className={cn(
-                'w-full text-left px-4 py-3 rounded-xl text-sm transition-all duration-200',
-                activeSection === section.id
-                  ? 'bg-gradient-to-r from-primary/20 to-purple-500/10 text-primary font-medium shadow-sm border border-primary/20'
-                  : 'text-muted-foreground hover:text-foreground hover:bg-accent/50'
-              )}
-            >
-              {section.title}
-            </button>
-          ))}
-        </nav>
-        <div className="mt-8 p-4 bg-muted/50 rounded-xl">
-          <p className="text-xs text-muted-foreground">
-            <strong>Version:</strong> 1.0.0<br />
-            <strong>Last Updated:</strong> Dec 2026
-          </p>
-        </div>
-      </aside>
-
-      {/* Content */}
-      <main className="flex-1 overflow-y-auto">
-        <div className="max-w-4xl mx-auto p-8">
-          <div className="mb-8">
-            <h1 className="text-4xl font-bold bg-gradient-to-r from-foreground to-foreground/70 bg-clip-text mb-2">{currentSection.title}</h1>
-            <div className="h-1 w-20 bg-gradient-to-r from-primary to-purple-500 rounded-full" />
-          </div>
-          {currentSection.id === 'diagram' ? (
-          <div className="space-y-8">
-            {/* Modern Architecture Diagram */}
-            <div className="relative bg-slate-950 rounded-3xl p-8 border border-slate-800 overflow-hidden">
-              <div className="absolute inset-0 opacity-30">
-                <div className="absolute inset-0 bg-[radial-gradient(circle_at_30%_20%,rgba(139,92,246,0.3),transparent_50%)]" />
-                <div className="absolute inset-0 bg-[radial-gradient(circle_at_70%_80%,rgba(59,130,246,0.3),transparent_50%)]" />
+    <div className="min-h-screen bg-[radial-gradient(ellipse_at_top,_var(--tw-gradient-stops))] from-violet-100/60 via-background to-background dark:from-violet-950/20">
+      <div className="mx-auto max-w-7xl p-4 md:p-8">
+        <div className="mb-6 overflow-hidden rounded-3xl border bg-card/80 backdrop-blur shadow-sm">
+          <div className="border-b bg-gradient-to-r from-primary/10 via-violet-500/10 to-fuchsia-500/10 p-6 md:p-8">
+            <div className="flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
+              <div>
+                <div className="mb-3 inline-flex items-center gap-2 rounded-full border bg-background/70 px-3 py-1 text-xs text-muted-foreground">
+                  <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                  Live project docs
+                </div>
+                <h1 className="text-3xl md:text-4xl font-bold tracking-tight">Teamily AI Documentation</h1>
+                <p className="mt-2 text-muted-foreground max-w-2xl">Modern project guide with setup, features, API/routes snapshot, and roadmap. The snapshot updates automatically from the current codebase.</p>
               </div>
-              <svg viewBox="0 0 1000 700" className="w-full h-auto relative z-10">
-                <defs>
-                  <linearGradient id="clientGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" style={{stopColor: '#3b82f6', stopOpacity: 0.8}} />
-                    <stop offset="100%" style={{stopColor: '#06b6d4', stopOpacity: 0.8}} />
-                  </linearGradient>
-                  <linearGradient id="apiGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" style={{stopColor: '#8b5cf6', stopOpacity: 0.8}} />
-                    <stop offset="100%" style={{stopColor: '#a855f7', stopOpacity: 0.8}} />
-                  </linearGradient>
-                  <linearGradient id="dataGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" style={{stopColor: '#10b981', stopOpacity: 0.8}} />
-                    <stop offset="100%" style={{stopColor: '#14b8a6', stopOpacity: 0.8}} />
-                  </linearGradient>
-                  <linearGradient id="aiGrad" x1="0%" y1="0%" x2="100%" y2="100%">
-                    <stop offset="0%" style={{stopColor: '#f59e0b', stopOpacity: 0.8}} />
-                    <stop offset="100%" style={{stopColor: '#f97316', stopOpacity: 0.8}} />
-                  </linearGradient>
-                  <filter id="shadow" x="-20%" y="-20%" width="140%" height="140%">
-                    <feDropShadow dx="0" dy="4" stdDeviation="6" floodColor="#000" floodOpacity="0.3"/>
-                  </filter>
-                </defs>
-
-                {/* Title */}
-                <text x="500" y="35" textAnchor="middle" fill="#f8fafc" fontSize="20" fontWeight="700" letterSpacing="2">TEAMILY AI ARCHITECTURE</text>
-                <text x="500" y="55" textAnchor="middle" fill="#94a3b8" fontSize="11" letterSpacing="1">COLLABORATIVE MULTI-AGENT PLATFORM</text>
-
-                {/* Client Layer */}
-                <g filter="url(#shadow)">
-                  <rect x="100" y="75" width="800" height="110" rx="16" fill="url(#clientGrad)" opacity="0.15" stroke="#3b82f6" strokeWidth="2" />
-                  <rect x="100" y="75" width="800" height="35" rx="16" fill="url(#clientGrad)" opacity="0.3" />
-                  <text x="500" y="97" textAnchor="middle" fill="#e0f2fe" fontSize="13" fontWeight="600" letterSpacing="1">CLIENT LAYER</text>
-                  <text x="500" y="112" textAnchor="middle" fill="#7dd3fc" fontSize="10">Browser • Next.js App Router</text>
-                </g>
-                {[
-                  { name: 'Dashboard', sub: 'Home & Stats', x: 130 },
-                  { name: 'Chat', sub: 'Real-time Msg', x: 330 },
-                  { name: 'Artifacts', sub: 'Collaborative', x: 530 },
-                  { name: 'Jarvis AI', sub: 'Assistant', x: 730 },
-                ].map(item => (
-                  <g key={item.name} filter="url(#shadow)">
-                    <rect x={item.x} y="125" width="170" height="45" rx="10" fill="#1e293b" stroke="#334155" strokeWidth="1" />
-                    <text x={item.x + 85} y="145" textAnchor="middle" fill="#f1f5f9" fontSize="12" fontWeight="600">{item.name}</text>
-                    <text x={item.x + 85} y="160" textAnchor="middle" fill="#94a3b8" fontSize="9">{item.sub}</text>
-                  </g>
-                ))}
-
-                {/* Arrow 1 */}
-                <line x1="500" y1="185" x2="500" y2="215" stroke="#8b5cf6" strokeWidth="3" />
-                <polygon points="492,208 500,220 508,208" fill="#8b5cf6" />
-
-                {/* API Layer */}
-                <g filter="url(#shadow)">
-                  <rect x="100" y="225" width="800" height="110" rx="16" fill="url(#apiGrad)" opacity="0.15" stroke="#8b5cf6" strokeWidth="2" />
-                  <rect x="100" y="225" width="800" height="35" rx="16" fill="url(#apiGrad)" opacity="0.3" />
-                  <text x="500" y="247" textAnchor="middle" fill="#ede9fe" fontSize="13" fontWeight="600" letterSpacing="1">API LAYER</text>
-                  <text x="500" y="262" textAnchor="middle" fill="#c4b5fd" fontSize="10">Next.js API Routes • RESTful</text>
-                </g>
-                {[
-                  { name: 'Auth', sub: 'NextAuth', x: 120 },
-                  { name: 'Chats', sub: 'CRUD + WS', x: 290 },
-                  { name: 'Artifacts', sub: 'Yjs Sync', x: 460 },
-                  { name: 'Memory', sub: 'Vector Search', x: 630 },
-                  { name: 'Jarvis', sub: 'AI Chat', x: 800 },
-                ].map(item => (
-                  <g key={item.name} filter="url(#shadow)">
-                    <rect x={item.x} y="275" width="130" height="45" rx="10" fill="#1e293b" stroke="#334155" strokeWidth="1" />
-                    <text x={item.x + 65} y="295" textAnchor="middle" fill="#f1f5f9" fontSize="11" fontWeight="600">{item.name}</text>
-                    <text x={item.x + 65} y="310" textAnchor="middle" fill="#94a3b8" fontSize="8">{item.sub}</text>
-                  </g>
-                ))}
-
-                {/* Arrow 2 */}
-                <line x1="500" y1="335" x2="500" y2="365" stroke="#10b981" strokeWidth="3" />
-                <polygon points="492,358 500,370 508,358" fill="#10b981" />
-
-                {/* Data Layer */}
-                <g filter="url(#shadow)">
-                  <rect x="100" y="375" width="800" height="110" rx="16" fill="url(#dataGrad)" opacity="0.15" stroke="#10b981" strokeWidth="2" />
-                  <rect x="100" y="375" width="800" height="35" rx="16" fill="url(#dataGrad)" opacity="0.3" />
-                  <text x="500" y="397" textAnchor="middle" fill="#d1fae5" fontSize="13" fontWeight="600" letterSpacing="1">DATA LAYER</text>
-                  <text x="500" y="412" textAnchor="middle" fill="#6ee7b7" fontSize="10">Persistent Storage • Caching • Graph Database</text>
-                </g>
-                {[
-                  { name: 'PostgreSQL', sub: '+ pgvector', x: 130 },
-                  { name: 'Redis', sub: 'Cache & Queue', x: 330 },
-                  { name: 'Neo4j', sub: 'Knowledge Graph', x: 530 },
-                  { name: 'Vector Store', sub: 'Embeddings', x: 730 },
-                ].map(item => (
-                  <g key={item.name} filter="url(#shadow)">
-                    <rect x={item.x} y="425" width="170" height="45" rx="10" fill="#1e293b" stroke="#334155" strokeWidth="1" />
-                    <text x={item.x + 85} y="445" textAnchor="middle" fill="#f1f5f9" fontSize="12" fontWeight="600">{item.name}</text>
-                    <text x={item.x + 85} y="460" textAnchor="middle" fill="#94a3b8" fontSize="9">{item.sub}</text>
-                  </g>
-                ))}
-
-                {/* Arrow 3 */}
-                <line x1="500" y1="485" x2="500" y2="515" stroke="#f59e0b" strokeWidth="3" />
-                <polygon points="492,508 500,520 508,508" fill="#f59e0b" />
-
-                {/* AI Layer */}
-                <g filter="url(#shadow)">
-                  <rect x="100" y="525" width="800" height="110" rx="16" fill="url(#aiGrad)" opacity="0.15" stroke="#f59e0b" strokeWidth="2" />
-                  <rect x="100" y="525" width="800" height="35" rx="16" fill="url(#aiGrad)" opacity="0.3" />
-                  <text x="500" y="547" textAnchor="middle" fill="#fef3c7" fontSize="13" fontWeight="600" letterSpacing="1">AI PROVIDERS</text>
-                  <text x="500" y="562" textAnchor="middle" fill="#fcd34d" fontSize="10">Free Tier Available • Multiple Models</text>
-                </g>
-                {[
-                  { name: 'Groq', badge: 'FREE', x: 115 },
-                  { name: 'HuggingFace', badge: 'FREE', x: 270 },
-                  { name: 'OpenRouter', badge: 'FREE', x: 425 },
-                  { name: 'Ollama', badge: 'LOCAL', x: 580 },
-                  { name: 'OpenAI', badge: 'PAID', x: 735 },
-                ].map(item => (
-                  <g key={item.name} filter="url(#shadow)">
-                    <rect x={item.x} y="575" width="140" height="45" rx="10" fill="#1e293b" stroke="#334155" strokeWidth="1" />
-                    <text x={item.x + 70} y="595" textAnchor="middle" fill="#f1f5f9" fontSize="11" fontWeight="600">{item.name}</text>
-                    <rect x={item.x + 45} y="602" width="50" height="12" rx="6" fill={item.badge === 'FREE' ? '#10b981' : item.badge === 'LOCAL' ? '#3b82f6' : '#6b7280'} />
-                    <text x={item.x + 70} y="611" textAnchor="middle" fill="white" fontSize="7" fontWeight="700">{item.badge}</text>
-                  </g>
-                ))}
-
-                {/* Real-time footer */}
-                <rect x="100" y="650" width="800" height="30" rx="8" fill="#1e1b4b" stroke="#4c1d95" strokeWidth="1" />
-                <text x="500" y="669" textAnchor="middle" fill="#c4b5fd" fontSize="11">
-                  ⚡ REAL-TIME: Socket.io WebSocket • Yjs CRDT • Background Workers
-                </text>
-              </svg>
+              <div className="flex gap-2">
+                <button onClick={load} className="px-4 py-2 rounded-xl border bg-background hover:bg-accent text-sm font-medium">Refresh snapshot</button>
+                <a href="/" className="px-4 py-2 rounded-xl bg-primary text-primary-foreground text-sm font-medium hover:bg-primary/90">Open App</a>
+              </div>
             </div>
 
-            {/* Data Flow Cards */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-              {[
-                { step: '01', title: 'User Interaction', desc: 'User sends message, creates artifact, or asks Jarvis', color: 'from-blue-500 to-cyan-500' },
-                { step: '02', title: 'API Routing', desc: 'Next.js API routes validate and process request', color: 'from-purple-500 to-pink-500' },
-                { step: '03', title: 'AI Generation', desc: 'Selected provider generates intelligent response', color: 'from-amber-500 to-orange-500' },
-                { step: '04', title: 'Memory Extract', desc: 'Key facts stored as vector embeddings', color: 'from-green-500 to-teal-500' },
-                { step: '05', title: 'Real-time Sync', desc: 'Socket.io broadcasts updates to all clients', color: 'from-pink-500 to-rose-500' },
-                { step: '06', title: 'Collaboration', desc: 'Yjs synchronizes collaborative edits', color: 'from-cyan-500 to-blue-500' },
-              ].map(item => (
-                <div key={item.step} className="group relative bg-card border rounded-2xl p-5 hover:shadow-lg transition-all duration-300 hover:-translate-y-1">
-                  <div className={`absolute top-0 left-0 w-full h-1 bg-gradient-to-r ${item.color} rounded-t-2xl`} />
-                  <div className="flex items-start gap-4">
-                    <span className="text-2xl font-bold bg-gradient-to-br from-primary to-purple-600 bg-clip-text text-transparent">{item.step}</span>
-                    <div>
-                      <h4 className="font-semibold mb-1">{item.title}</h4>
-                      <p className="text-sm text-muted-foreground">{item.desc}</p>
+            <div className="mt-6 grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <StatCard label="App version" value={snapshot?.version || '...'} />
+              <StatCard label="Pages" value={String(snapshot?.stats.pageCount ?? '...')} />
+              <StatCard label="API routes" value={String(snapshot?.stats.apiCount ?? '...')} />
+              <StatCard label="Last snapshot" value={snapshot ? new Date(snapshot.updatedAt).toLocaleString() : 'Loading...'} small />
+            </div>
+          </div>
+
+          <div className="grid gap-0 lg:grid-cols-[260px_1fr]">
+            <aside className="border-b lg:border-b-0 lg:border-r p-4 md:p-5 bg-muted/20">
+              <input value={query} onChange={(e) => setQuery(e.target.value)} placeholder="Search docs / routes / changes..." className="w-full px-3 py-2 border rounded-xl bg-background text-sm mb-4" />
+              <div className="space-y-1">
+                {staticSections.map(s => (
+                  <button key={s.id} onClick={() => setActive(s.id)} className={cn('w-full text-left px-3 py-2 rounded-xl text-sm transition', active === s.id ? 'bg-primary text-primary-foreground shadow-sm' : 'hover:bg-accent text-muted-foreground hover:text-foreground')}>
+                    {s.title}
+                  </button>
+                ))}
+                <div className="pt-3 mt-3 border-t">
+                  <p className="px-3 pb-2 text-xs font-medium text-muted-foreground uppercase tracking-wide">Auto sections</p>
+                  <a href="#snapshot" className="block px-3 py-2 rounded-xl text-sm hover:bg-accent text-muted-foreground hover:text-foreground">Project Snapshot</a>
+                  <a href="#futures" className="block px-3 py-2 rounded-xl text-sm hover:bg-accent text-muted-foreground hover:text-foreground">Futures / Roadmap</a>
+                </div>
+              </div>
+            </aside>
+
+            <main className="p-4 md:p-6 space-y-6">
+              <section className="rounded-2xl border bg-background p-5 md:p-6">
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h2 className="text-2xl font-semibold">{activeSection.title}</h2>
+                    <p className="text-sm text-muted-foreground">Curated guide for the project</p>
+                  </div>
+                  <span className="text-xs px-2 py-1 rounded-full border bg-muted">Manual guide</span>
+                </div>
+                <pre className="whitespace-pre-wrap font-sans text-sm leading-7 text-foreground/90">{activeSection.body}</pre>
+              </section>
+
+              <section id="snapshot" className="rounded-2xl border bg-background p-5 md:p-6">
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h2 className="text-2xl font-semibold">Live Project Snapshot</h2>
+                    <p className="text-sm text-muted-foreground">Automatically generated from the current project structure and files.</p>
+                  </div>
+                  <span className="text-xs px-2 py-1 rounded-full border bg-emerald-50 text-emerald-700 dark:bg-emerald-950/30 dark:text-emerald-300">Auto-updated</span>
+                </div>
+
+                {loading && <div className="text-sm text-muted-foreground">Loading snapshot...</div>}
+
+                {!loading && snapshot && (
+                  <div className="grid gap-4 xl:grid-cols-2">
+                    <div className="rounded-xl border p-4">
+                      <h3 className="font-medium mb-3">Pages ({filteredRoutes.pages.length})</h3>
+                      <div className="space-y-2 max-h-72 overflow-auto pr-1">
+                        {filteredRoutes.pages.map((p) => (
+                          <div key={p} className="text-sm px-3 py-2 rounded-lg bg-muted/50 border font-mono">{p}</div>
+                        ))}
+                        {filteredRoutes.pages.length === 0 && <div className="text-sm text-muted-foreground">No matching pages.</div>}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border p-4">
+                      <h3 className="font-medium mb-3">API Routes ({filteredRoutes.apis.length})</h3>
+                      <div className="space-y-2 max-h-72 overflow-auto pr-1">
+                        {filteredRoutes.apis.map((p) => (
+                          <div key={p} className="text-sm px-3 py-2 rounded-lg bg-muted/50 border font-mono">{p}</div>
+                        ))}
+                        {filteredRoutes.apis.length === 0 && <div className="text-sm text-muted-foreground">No matching API routes.</div>}
+                      </div>
+                    </div>
+                    <div className="rounded-xl border p-4 xl:col-span-2">
+                      <h3 className="font-medium mb-3">Recent Code Changes (auto-detected)</h3>
+                      <div className="grid gap-2 md:grid-cols-2">
+                        {filteredRecent.map((item) => (
+                          <div key={item.path + item.mtime} className="flex items-center justify-between gap-3 px-3 py-2 rounded-lg bg-muted/40 border">
+                            <span className="text-sm font-mono truncate">{item.path}</span>
+                            <span className="text-xs text-muted-foreground whitespace-nowrap">{new Date(item.mtime).toLocaleString()}</span>
+                          </div>
+                        ))}
+                        {filteredRecent.length === 0 && <div className="text-sm text-muted-foreground">No matching recent changes.</div>}
+                      </div>
                     </div>
                   </div>
-                </div>
-              ))}
-            </div>
+                )}
+              </section>
 
-            {/* Component Grid */}
-            <div className="bg-card border rounded-2xl p-6">
-              <h3 className="text-lg font-semibold mb-4 flex items-center gap-2">
-                <span className="w-8 h-8 rounded-lg bg-gradient-to-br from-primary to-purple-600 flex items-center justify-center text-white text-sm">◈</span>
-                Core Components
-              </h3>
-              <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
-                {[
-                  { name: 'Chat', desc: 'Real-time messaging', icon: '💬', gradient: 'from-blue-500/20 to-cyan-500/20' },
-                  { name: 'AI Agents', desc: 'Task automation', icon: '🤖', gradient: 'from-purple-500/20 to-pink-500/20' },
-                  { name: 'Memory', desc: 'Vector knowledge', icon: '🧠', gradient: 'from-green-500/20 to-teal-500/20' },
-                  { name: 'Artifacts', desc: 'Collaborative docs', icon: '📄', gradient: 'from-amber-500/20 to-orange-500/20' },
-                  { name: 'Teams', desc: 'User management', icon: '👥', gradient: 'from-indigo-500/20 to-blue-500/20' },
-                  { name: 'Jarvis', desc: 'AI assistant', icon: '⚡', gradient: 'from-yellow-500/20 to-amber-500/20' },
-                  { name: 'Settings', desc: 'Configuration', icon: '⚙️', gradient: 'from-gray-500/20 to-slate-500/20' },
-                  { name: 'WebSocket', desc: 'Live updates', icon: '🔌', gradient: 'from-rose-500/20 to-pink-500/20' },
-                ].map(item => (
-                  <div key={item.name} className={`p-4 rounded-xl bg-gradient-to-br ${item.gradient} border border-border hover:border-primary/50 hover:shadow-md transition-all duration-300 group`}>
-                    <div className="text-2xl mb-2 group-hover:scale-110 transition-transform">{item.icon}</div>
-                    <p className="font-medium text-sm">{item.name}</p>
-                    <p className="text-xs text-muted-foreground mt-0.5">{item.desc}</p>
+              <section id="futures" className="rounded-2xl border bg-background p-5 md:p-6">
+                <div className="flex items-center justify-between gap-3 mb-4">
+                  <div>
+                    <h2 className="text-2xl font-semibold">Futures & Roadmap</h2>
+                    <p className="text-sm text-muted-foreground">Planned upgrades to make Teamily AI more powerful.</p>
                   </div>
-                ))}
-              </div>
-            </div>
+                </div>
+                <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+                  {futures.map((f) => (
+                    <div key={f.title} className="rounded-xl border p-4 bg-gradient-to-b from-muted/30 to-background hover:shadow-sm transition-shadow">
+                      <div className="flex items-center justify-between gap-2 mb-2">
+                        <h3 className="font-medium">{f.title}</h3>
+                        <span className={cn('text-[10px] px-2 py-1 rounded-full border', f.status === 'Next' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-blue-50 text-blue-700 border-blue-200')}>{f.status}</span>
+                      </div>
+                      <p className="text-sm text-muted-foreground leading-6">{f.desc}</p>
+                    </div>
+                  ))}
+                </div>
+              </section>
+            </main>
           </div>
-                ) : (
-          <div className="space-y-2">
-            {currentSection.content.split('\n').map((line, i) => {
-              if (line.startsWith('## ')) {
-                return <h2 key={i} className="text-2xl font-semibold mt-8 mb-4 text-foreground border-b border-border pb-2">{line.replace('## ', '')}</h2>;
-              }
-              if (line.startsWith('### ')) {
-                return <h3 key={i} className="text-lg font-semibold mt-6 mb-3 text-foreground">{line.replace('### ', '')}</h3>;
-              }
-              if (line.startsWith('- ')) {
-                return (
-                  <div key={i} className="flex items-start gap-2 ml-4 mb-1">
-                    <span className="text-primary mt-1.5">•</span>
-                    <span className="text-muted-foreground">{line.replace('- ', '')}</span>
-                  </div>
-                );
-              }
-              if (line.startsWith('`') && line.endsWith('`') && !line.includes(' ')) {
-                return <code key={i} className="bg-muted px-2 py-0.5 rounded text-sm font-mono text-primary">{line.replace(/`/g, '')}</code>;
-              }
-              if (line.trim() === '') {
-                return <div key={i} className="h-2" />;
-              }
-              return <p key={i} className="text-muted-foreground leading-relaxed mb-2">{line}</p>;
-            })}
-          </div>
-        )}
         </div>
-      </main>
+      </div>
+    </div>
+  );
+}
+
+function StatCard({ label, value, small }: { label: string; value: string; small?: boolean }) {
+  return (
+    <div className="rounded-2xl border bg-background/70 p-4">
+      <div className="text-xs text-muted-foreground mb-1">{label}</div>
+      <div className={cn('font-semibold', small ? 'text-sm' : 'text-2xl')}>{value}</div>
     </div>
   );
 }

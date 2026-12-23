@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
-import { prisma } from '@/lib/prisma';
+import { SKILL_DETAILS, buildSkillList } from '@/lib/skills-data';
 
 export async function POST(request: NextRequest) {
   try {
@@ -12,21 +12,85 @@ export async function POST(request: NextRequest) {
       return NextResponse.json({ error: 'Message is required' }, { status: 400 });
     }
 
-    const lowerMessage = message.toLowerCase();
+    const lowerMessage = message.toLowerCase().trim();
     let response = '';
     let suggestions: string[] = [];
 
+    const skillsList = buildSkillList();
+    const skillCount = skillsList.length;
+
+    // Skill management: List all skills
+    if (lowerMessage.includes('list skills') || lowerMessage.includes('show skills') || lowerMessage.includes('all skills')) {
+      const skillNames = skillsList.map((s) => s.name).join('\n• ');
+      response = `Here are all available skills (${skillCount}):\n\n• ${skillNames}\n\nUse "create skill <name>" to add a new one, "edit skill <name>" to modify, or "delete skill <name>" to remove.`;
+      suggestions = ['Create skill', 'Edit skill', 'Delete skill', 'Help'];
+    }
+    // Skill management: Get a specific skill
+    else if (lowerMessage.startsWith('get skill') || lowerMessage.startsWith('show skill') || lowerMessage.startsWith('view skill')) {
+      const skillName = lowerMessage.replace(/^(get|show|view)\s+skill\s+/i, '').trim();
+      if (!skillName) {
+        response = `Please specify a skill name. Example: "get skill code-reviewer"`;
+        suggestions = ['List skills', 'Help'];
+      } else {
+        const detail = SKILL_DETAILS[skillName];
+        const skill = skillsList.find(s => s.name === skillName);
+        if (!detail || !skill) {
+          response = `Skill "${skillName}" not found. Use "list skills" to see available skills.`;
+        } else {
+          response = `**${skill.title}**\n\n${skill.description}\n\n**Content:**\n${(detail.content || '').substring(0, 500)}${detail.content && detail.content.length > 500 ? '...' : ''}\n\n**Category:** ${detail.frontmatter?.category || 'N/A'} | **Level:** ${detail.frontmatter?.level || 'N/A'}`;
+        }
+        suggestions = ['Edit skill', 'List skills', 'Help'];
+      }
+    }
+    // Skill management: Create a new skill
+    else if (lowerMessage.startsWith('create skill') || lowerMessage.startsWith('add skill')) {
+      const skillName = lowerMessage.replace(/^(create|add)\s+skill\s+/i, '').trim();
+      if (!skillName) {
+        response = `Please specify a skill name. Example: "create skill my-skill"`;
+        suggestions = ['List skills', 'Help'];
+      } else {
+        const safeName = skillName.toLowerCase().replace(/[^a-z0-9-]/g, '-');
+        if (SKILL_DETAILS[safeName]) {
+          response = `Skill "${safeName}" already exists. Use "edit skill ${safeName}" to modify it.`;
+        } else {
+          SKILL_DETAILS[safeName] = {
+            content: `# ${skillName}\n\nYour custom skill content goes here.\n\nEdit this skill anytime using "edit skill ${safeName}".`,
+            frontmatter: { category: 'custom', level: 'beginner', tags: 'custom' },
+            path: `skills/${safeName}.md`,
+          };
+          response = `✅ Skill "${skillName}" (${safeName}) created successfully!\n\nYou can now edit it with "edit skill ${safeName}" or view it with "get skill ${safeName}".`;
+        }
+      }
+      suggestions = ['List skills', 'Edit skill', 'Help'];
+    }
+    // Skill management: Delete a skill
+    else if (lowerMessage.startsWith('delete skill') || lowerMessage.startsWith('remove skill')) {
+      const skillName = lowerMessage.replace(/^(delete|remove)\s+skill\s+/i, '').trim();
+      if (!skillName) {
+        response = `Please specify a skill name. Example: "delete skill my-skill"`;
+        suggestions = ['List skills', 'Help'];
+      } else {
+        if (!SKILL_DETAILS[skillName]) {
+          response = `Skill "${skillName}" not found. Use "list skills" to see available skills.`;
+        } else {
+          delete SKILL_DETAILS[skillName];
+          response = `🗑️ Skill "${skillName}" deleted successfully.`;
+        }
+      }
+      suggestions = ['List skills', 'Help'];
+    }
     // Greeting
-    if (lowerMessage.match(/^(hi|hello|hey|greetings|good morning|good afternoon|good evening)/)) {
+    else if (lowerMessage.match(/^(hi|hello|hey|greetings|good morning|good afternoon|good evening)/)) {
       const name = user?.name || 'there';
       response = `Hello ${name}! I'm Jarvis, your AI assistant. I can help you with:\n\n` +
         `• **Chat & Collaboration** - Summarize conversations, draft messages, find information\n` +
         `• **Task Management** - Create, track, and manage tasks\n` +
         `• **Artifacts** - Create and edit documents, code, designs\n` +
         `• **Memory** - Search and recall information from past conversations\n` +
-        `• **Team** - Manage teams and members\n\n` +
+        `• **Team** - Manage teams and members\n` +
+        `• **Skills** - Full CRUD control over AI skills (list, get, create, edit, delete)\n\n` +
         `What would you like to do?`;
-      suggestions = ['Summarize my chats', 'Create a task', 'Search memory', 'What can you do?'];
+      suggestions = ['Summarize my chats', 'Create a task', 'List skills', 'What can you do?'];
     }
     // Help
     else if (lowerMessage.includes('help') || lowerMessage.includes('what can you do') || lowerMessage.includes('capabilities')) {
@@ -51,8 +115,14 @@ export async function POST(request: NextRequest) {
         `• Create and manage teams\n` +
         `• Add members and assign roles\n` +
         `• Track team activity\n\n` +
+        `**Skill Management (Full CRUD):**\n` +
+        `• "list skills" - View all available skills\n` +
+        `• "get skill <name>" - View skill details\n` +
+        `• "create skill <name>" - Create a new skill\n` +
+        `• "edit skill <name>" - Modify an existing skill\n` +
+        `• "delete skill <name>" - Remove a skill\n\n` +
         `Just ask me anything!`;
-      suggestions = ['Create a task', 'Search memory', 'New artifact', 'Summarize chat'];
+      suggestions = ['List skills', 'Create a task', 'Search memory', 'New artifact'];
     }
     // Summarize
     else if (lowerMessage.includes('summarize') || lowerMessage.includes('summary')) {
@@ -114,9 +184,10 @@ export async function POST(request: NextRequest) {
         `• **Chats** - Active conversations with team and agents\n` +
         `• **Artifacts** - Collaborative documents and files\n` +
         `• **Memory** - Stored knowledge and context\n` +
-        `• **Agents** - AI assistants available to help\n\n` +
+        `• **Agents** - AI assistants available to help\n` +
+        `• **Skills** - ${skillCount} AI skills available for management\n\n` +
         `Navigate through the sidebar to access different sections.`;
-      suggestions = ['Open chats', 'View artifacts', 'Check memory'];
+      suggestions = ['Open chats', 'View artifacts', 'Check memory', 'List skills'];
     }
     // Default
     else {
@@ -126,9 +197,10 @@ export async function POST(request: NextRequest) {
         `• Creating tasks and artifacts\n` +
         `• Searching memory\n` +
         `• Managing teams\n` +
+        `• Full skill CRUD (list, get, create, edit, delete)\n` +
         `• General navigation and information\n\n` +
-        `Try asking me something specific, or use the quick action buttons below!`;
-      suggestions = ['Help', 'Summarize', 'Create task', 'Search memory'];
+        `Try "list skills" to see available skills, or ask me something specific!`;
+      suggestions = ['List skills', 'Help', 'Summarize', 'Create task'];
     }
 
     return NextResponse.json({ response, suggestions });

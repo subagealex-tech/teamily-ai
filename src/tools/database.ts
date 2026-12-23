@@ -13,17 +13,18 @@ export const databaseTool: Tool = {
     required: ['query'],
   },
   execute: async (input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> => {
-    const { query, params = [] } = input;
+    const query = String(input.query);
+    const params = Array.isArray(input.params) ? (input.params as unknown[]) : [];
     
     try {
       // Only allow SELECT queries for safety
-      const trimmedQuery = (query as string).trim().toUpperCase();
+      const trimmedQuery = query.trim().toUpperCase();
       if (!trimmedQuery.startsWith('SELECT')) {
         return { success: false, error: 'Only SELECT queries are allowed' };
       }
 
       // Execute query using Prisma's raw query
-      const result = await prisma.$queryRawUnsafe(query as string, ...params);
+      const result = await prisma.$queryRawUnsafe(query, ...params);
       
       return {
         success: true,
@@ -48,10 +49,11 @@ export const databaseExecuteTool: Tool = {
   },
   execute: async (input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> => {
     // This would require additional authorization checks
-    const { query, params = [] } = input;
+    const query = String(input.query);
+    const params = Array.isArray(input.params) ? (input.params as unknown[]) : [];
     
     try {
-      const result = await prisma.$executeRawUnsafe(query as string, ...params);
+      const result = await prisma.$executeRawUnsafe(query, ...params);
       return { success: true, data: { affectedRows: result } };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Database execute failed' };
@@ -69,7 +71,7 @@ export const databaseSchemaTool: Tool = {
     },
   },
   execute: async (input: Record<string, unknown>): Promise<ToolResult> => {
-    const { table } = input;
+    const table = typeof input.table === 'string' ? input.table : undefined;
     
     try {
       let query = `
@@ -81,7 +83,7 @@ export const databaseSchemaTool: Tool = {
       
       if (table) {
         query += ' AND table_name = $1';
-        params.push(table as string);
+        params.push(table);
       }
       
       query += ' ORDER BY table_name, ordinal_position';
