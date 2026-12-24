@@ -53,6 +53,40 @@ export interface AIClient {
   provider: ProviderId | 'env';
 }
 
+export interface AIProviderCredentials {
+  provider: ProviderId | 'env';
+  apiKey: string;
+  baseURL?: string;
+}
+
+/** Resolve the user's configured AI provider credentials for non-chat endpoints (TTS/STT). */
+export async function getAIProviderCredentials(userId?: string): Promise<AIProviderCredentials | null> {
+  if (userId) {
+    try {
+      const keys = await prisma.apiKey.findMany({ where: { userId, isActive: true } });
+      const byProvider = new Map<string, string>();
+      for (const k of keys) byProvider.set(k.provider.toLowerCase(), k.keyValue);
+      for (const provider of PRIORITY) {
+        if (provider === 'ollama') continue;
+        const value = byProvider.get(provider);
+        if (isUsableKey(value)) {
+          return { provider, apiKey: value!.trim(), baseURL: PROVIDERS[provider].baseURL };
+        }
+      }
+    } catch (err) {
+      console.error('Failed to load AI provider credentials:', err);
+    }
+  }
+  if (isUsableKey(process.env.OPENAI_API_KEY)) {
+    return {
+      provider: 'env',
+      apiKey: process.env.OPENAI_API_KEY!.trim(),
+      baseURL: process.env.OPENAI_BASE_URL || undefined,
+    };
+  }
+  return null;
+}
+
 function isUsableKey(value?: string | null): boolean {
   if (!value) return false;
   const v = value.trim();

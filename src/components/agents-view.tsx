@@ -14,24 +14,24 @@ const TYPE_INFO: Record<string, { name: string; color: string; text: string; ico
 };
 
 const DEFAULT_SKILLS: Record<string, string[]> = {
-  RESEARCHER: ['web_search', 'documentation_lookup', 'comprehensive_research_agent', 'literature_review'],
+  RESEARCHER: ['web_search', 'documentation_lookup', 'comprehensive_research_agent', 'literature_review', 'firecrawl-build', 'firecrawl-build-search', 'firecrawl-build-scrape'],
   DESIGNER: [],
   CODER: ['code_reviewer', 'error_resolver', 'create_plan', 'tdd_guide', 'deslop'],
-  ANALYST: ['exploratory_data_analysis', 'data_storytelling', 'generating_test_reports'],
-  WRITER: ['docs_write', 'content_research_writer', 'markdown_mermaid_writing'],
+  ANALYST: ['exploratory_data_analysis', 'data_storytelling', 'generating_test_reports', 'firecrawl-build'],
+  WRITER: ['docs_write', 'content_research_writer', 'markdown_mermaid_writing', 'firecrawl-build-search'],
   PLANNER: ['create_plan'],
   COORDINATOR: [],
   CUSTOM: [],
 };
 
 const DEFAULT_TOOLS: Record<string, string[]> = {
-  RESEARCHER: ['web_search', 'document_retrieval', 'fact_check'],
-  DESIGNER: ['figma_get_file', 'figma_get_components', 'design_review'],
-  CODER: ['code_execution', 'github_get_repo', 'github_create_pr', 'github_list_issues', 'file_read', 'file_write', 'database_query'],
-  ANALYST: ['database_query', 'code_execution', 'api_request', 'web_search'],
-  WRITER: ['grammar_check', 'style_guide', 'seo_optimization', 'content_planning', 'file_read', 'file_write'],
-  PLANNER: ['task_breakdown', 'timeline_estimation', 'resource_allocation', 'risk_assessment', 'linear_create_issue', 'linear_list_issues'],
-  COORDINATOR: ['task_delegation', 'progress_tracking', 'conflict_resolution', 'summary_generation', 'slack_send_message', 'email_send', 'calendar_create_event'],
+  RESEARCHER: ['firecrawl_search', 'firecrawl_scrape', 'firecrawl_map', 'web_search', 'api_request', 'database_query'],
+  DESIGNER: ['figma_get_file', 'firecrawl_scrape', 'api_request'],
+  CODER: ['code_execution', 'github_get_repo', 'file_read', 'database_query', 'firecrawl_search'],
+  ANALYST: ['database_query', 'code_execution', 'api_request', 'firecrawl_search', 'firecrawl_scrape'],
+  WRITER: ['firecrawl_search', 'firecrawl_scrape', 'web_search', 'file_read', 'notion_create_page'],
+  PLANNER: ['linear_create_issue', 'calendar_create_event', 'firecrawl_search', 'firecrawl_map'],
+  COORDINATOR: ['slack_send_message', 'email_send', 'calendar_create_event', 'firecrawl_search'],
   CUSTOM: [],
 };
 

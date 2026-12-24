@@ -1,8 +1,9 @@
 import { Tool, ToolContext, ToolResult } from './types';
+import { runAITool } from '@/lib/firecrawl';
 
 export const webSearchTool: Tool = {
   name: 'web_search',
-  description: 'Search the web for current information',
+  description: 'Search the live web for current information via Firecrawl (or built-in keyless discovery)',
   parameters: {
     type: 'object',
     properties: {
@@ -13,19 +14,14 @@ export const webSearchTool: Tool = {
     required: ['query'],
   },
   execute: async (input: Record<string, unknown>, context: ToolContext): Promise<ToolResult> => {
-    const { query, numResults = 5, recencyDays } = input;
-    
+    const { query, numResults = 5 } = input;
     try {
-      // This would integrate with a search API like SerpAPI, Google Custom Search, or Bing
-      // For now, return mock results
-      const results = [
-        { title: `Result for "${query}"`, url: 'https://example.com/1', snippet: 'Sample search result...' },
-        { title: `Another result for "${query}"`, url: 'https://example.com/2', snippet: 'Another sample...' },
-      ].slice(0, numResults as number);
-
+      const result = await runAITool('search', { query, limit: Number(numResults) || 5 }, context.userId);
       return {
-        success: true,
-        data: { query, results, timestamp: new Date().toISOString() },
+        success: result.success,
+        data: result.success ? result.data : undefined,
+        error: result.error,
+        metadata: { provider: result.provider, durationMs: result.durationMs },
       };
     } catch (error) {
       return { success: false, error: error instanceof Error ? error.message : 'Search failed' };
@@ -50,17 +46,23 @@ export const webSearchDeepTool: Tool = {
     const subQueries = Array.isArray(input.subQueries) ? (input.subQueries as string[]) : [];
     const maxPages = Number(input.maxPages ?? 3);
     
-    // This would use a more sophisticated research approach
-    // For now, return structured mock data
+    const queries = subQueries.length ? subQueries.slice(0, maxPages) : [topic];
+    const searches = await Promise.all(
+      queries.map(q => runAITool('search', { query: q, limit: 3 }, context.userId))
+    );
     return {
-      success: true,
+      success: searches.some(s => s.success),
       data: {
         topic,
         maxPages,
-        findings: subQueries.map((q) => ({ query: q, summary: `Research findings for: ${q}` })),
-        sources: [],
+        findings: queries.map((q, i) => ({
+          query: q,
+          results: searches[i].success ? (searches[i].data?.results || searches[i].data?.data || []) : [],
+          error: searches[i].error,
+        })),
         timestamp: new Date().toISOString(),
       },
+      metadata: { provider: searches[0]?.provider },
     };
   },
 };

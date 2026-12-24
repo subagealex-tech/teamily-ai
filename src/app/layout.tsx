@@ -19,8 +19,10 @@ export default function RootLayout({
   return (
     <html lang="en" suppressHydrationWarning>
     <body className={`${inter.className} antialiased`}>
-      <Providers>{children}</Providers>
-      <JarvisAssistant />
+      <Providers>
+        {children}
+        <JarvisAssistant />
+      </Providers>
     </body>
     </html>
   );

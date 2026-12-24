@@ -5,6 +5,8 @@ import { ReactNode } from 'react';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { useState, useEffect } from 'react';
 import { Toaster } from '@/components/ui/toaster';
+import { VoiceProvider } from '@/components/voice-provider';
+import { CommandPalette } from '@/components/command-palette';
 
 function applyTheme(theme: string) {
   if (typeof document === 'undefined') return;
@@ -34,8 +36,11 @@ export function Providers({ children }: { children: ReactNode }) {
   return (
     <SessionProvider>
       <QueryClientProvider client={queryClient}>
-        {children}
-        <Toaster />
+        <VoiceProvider>
+          {children}
+          <CommandPalette />
+          <Toaster />
+        </VoiceProvider>
       </QueryClientProvider>
     </SessionProvider>
   );

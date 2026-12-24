@@ -92,7 +92,7 @@ class AgentOrchestrator {
 
     let response: string;
     try {
-      response = await this.executeAgent(selectedAgent, config, message, memories, chatId, ai, options?.onToken);
+      response = await this.executeAgent(selectedAgent, config, message, memories, chatId, ai, options?.onToken, userId);
       if (execution) {
         await prisma.agentExecution.update({
           where: { id: execution.id },
@@ -181,7 +181,8 @@ Respond with ONLY the agent ID that should handle this message, or "none" if no 
     memories: any[],
     chatId: string,
     ai: AIClient,
-    onToken?: (token: string) => void
+    onToken?: (token: string) => void,
+    userId?: string
   ): Promise<string> {
     const memoryContext = memories.length > 0 
       ? `\nRelevant memories:\n${memories.map(m => `- ${m.content}`).join('\n')}` 
@@ -257,7 +258,7 @@ When you need to use a tool, respond with a JSON object:
       const toolCalls = this.parseToolCalls(content);
       
       if (toolCalls.length > 0) {
-        const toolResults = await this.executeTools(toolCalls, chatId, agent.id);
+        const toolResults = await this.executeTools(toolCalls, chatId, agent.id, userId);
         
         // Follow up with tool results
         if (onToken) {
@@ -301,9 +302,10 @@ When you need to use a tool, respond with a JSON object:
   }
 
   private async executeTools(
-    toolCalls: ToolCall[], 
-    chatId: string, 
-    agentId: string
+    toolCalls: ToolCall[],
+    chatId: string,
+    agentId: string,
+    userId?: string
   ): Promise<any[]> {
     const results = [];
 
@@ -312,6 +314,7 @@ When you need to use a tool, respond with a JSON object:
         const result = await executeTool(toolCall.tool, toolCall.input, {
           chatId,
           agentId,
+          userId,
         });
         
         await prisma.agentExecution.create({

@@ -11,6 +11,7 @@ import { linearTool } from './linear';
 import { figmaTool } from './figma';
 import { databaseTool } from './database';
 import { apiTool } from './api';
+import { FIRECRAWL_TOOLS } from './firecrawl';
 
 class ToolRegistryImpl implements ToolRegistry {
   private tools = new Map<string, Tool>();
@@ -101,16 +102,17 @@ toolRegistry.register(linearTool);
 toolRegistry.register(figmaTool);
 toolRegistry.register(databaseTool);
 toolRegistry.register(apiTool);
+for (const tool of FIRECRAWL_TOOLS) toolRegistry.register(tool);
 
 // Default tool assignments for agent types
 export const DEFAULT_AGENT_TOOLS: Record<string, string[]> = {
-  RESEARCHER: ['web_search', 'api_request', 'database_query'],
-  DESIGNER: ['figma_get_file', 'figma_get_components', 'api_request'],
-  CODER: ['code_execution', 'github_get_repo', 'github_create_pr', 'github_list_issues', 'file_read', 'file_write', 'database_query'],
-  ANALYST: ['database_query', 'code_execution', 'api_request', 'web_search'],
-  WRITER: ['web_search', 'file_read', 'file_write', 'notion_create_page'],
-  PLANNER: ['linear_create_issue', 'linear_list_issues', 'calendar_create_event', 'github_list_issues'],
-  COORDINATOR: ['slack_send_message', 'email_send', 'calendar_create_event', 'github_list_issues', 'linear_list_issues'],
+  RESEARCHER: ['firecrawl_search', 'firecrawl_scrape', 'firecrawl_map', 'web_search', 'api_request', 'database_query'],
+  DESIGNER: ['figma_get_file', 'firecrawl_scrape', 'api_request'],
+  CODER: ['code_execution', 'github_get_repo', 'file_read', 'database_query', 'firecrawl_search'],
+  ANALYST: ['database_query', 'code_execution', 'api_request', 'firecrawl_search', 'firecrawl_scrape'],
+  WRITER: ['firecrawl_search', 'firecrawl_scrape', 'web_search', 'file_read', 'notion_create_page'],
+  PLANNER: ['linear_create_issue', 'calendar_create_event', 'firecrawl_search', 'firecrawl_map'],
+  COORDINATOR: ['slack_send_message', 'email_send', 'calendar_create_event', 'firecrawl_search'],
 };
 
 export function getAvailableTools(agentId: string): Tool[] {

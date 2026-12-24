@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef } from 'react';
 import { cn } from '@/lib/utils';
+import { useVoice } from './voice-provider';
+import { useVoiceDictation } from '@/hooks/use-voice-dictation';
 
 interface Message {
   id: string;
@@ -120,6 +122,11 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
   const [availableAgents, setAvailableAgents] = useState<any[]>([]);
   const [selectedAgentId, setSelectedAgentId] = useState('');
   const [showAddAgent, setShowAddAgent] = useState(false);
+  const voice = useVoice();
+  const dictation = useVoiceDictation({
+    onTranscript: text => setInput(prev => (prev.trim() ? `${prev.trim()} ${text}` : text)),
+    language: voice.settings.dictationLanguage,
+  });
 
   const createNewChat = async () => {
     if (!newChatName.trim()) return;
@@ -315,9 +322,9 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
               } catch {}
             }
           }
-          if (!assistantText) {
-            setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: 'No response received.' } : m));
-          }
+          if (!assistantText) assistantText = 'No response received.';
+          else setMessages(prev => prev.map(m => m.id === assistantId ? { ...m, content: assistantText } : m));
+          voice.autoSpeak(assistantText, 'ASSISTANT', assistantId);
           return;
         }
       }
@@ -341,6 +348,7 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
         agent: { id: 'agent1', name: 'Jarvis', type: 'COORDINATOR' },
       };
       setMessages(prev => [...prev, agentResponse]);
+      voice.autoSpeak(agentResponse.content, 'ASSISTANT', agentResponse.id);
     } catch {
       const agentResponse: Message = {
         id: (Date.now() + 1).toString(),
@@ -354,6 +362,7 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
         agent: { id: 'agent1', name: 'Assistant', type: 'ASSISTANT' },
       };
       setMessages(prev => [...prev, agentResponse]);
+      voice.autoSpeak(agentResponse.content, 'ASSISTANT', agentResponse.id);
     } finally {
       setIsLoading(false);
     }
@@ -412,12 +421,12 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
 
             <div className="space-y-4">
               <div className="p-5 border rounded-2xl bg-card/80">
-                <h3 className="font-semibold mb-2">Futures (Coming Soon)</h3>
+                <h3 className="font-semibold mb-2">Futures</h3>
                 <div className="space-y-2 text-sm text-muted-foreground">
-                  <div className="p-3 rounded-xl bg-muted/50 border">• Realtime presence & typing indicators</div>
-                  <div className="p-3 rounded-xl bg-muted/50 border">• Voice messages and file uploads</div>
-                  <div className="p-3 rounded-xl bg-muted/50 border">• Chat summaries & action-item extraction</div>
-                  <div className="p-3 rounded-xl bg-muted/50 border">• Pin messages and thread replies</div>
+                  <button onClick={() => voice.updateSettings({ mode: voice.settings.mode === 'off' ? 'assistant' : 'off' })} className="w-full text-left p-3 rounded-xl bg-muted/50 border hover:bg-accent">• Voice replies: {voice.settings.mode === 'off' ? 'Off (click to enable)' : 'On (click to mute)'} — read AI responses aloud</button>
+                  <button onClick={() => window.dispatchEvent(new CustomEvent('teamily:command-palette'))} className="w-full text-left p-3 rounded-xl bg-muted/50 border hover:bg-accent">• ⌘K Command palette — search everything & run tools</button>
+                  <div className="p-3 rounded-xl bg-muted/50 border">• Voice dictation in chat & Jarvis (Chrome / Edge)</div>
+                  <div className="p-3 rounded-xl bg-muted/50 border">• Up next: chat summaries pinning, thread replies, file uploads</div>
                 </div>
               </div>
               <div className="p-5 border rounded-2xl bg-card/80">
@@ -506,6 +515,14 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
         </div>
         <div className="flex items-center gap-2">
           <input value={messageSearch} onChange={e => setMessageSearch(e.target.value)} placeholder="Search messages" className="hidden md:block w-44 lg:w-64 px-3 py-2 text-sm border rounded-xl bg-background/80" />
+          <button
+            onClick={() => voice.updateSettings({ mode: voice.settings.mode === 'off' ? 'assistant' : 'off' })}
+            className={cn('px-3 py-2 rounded-xl border hover:bg-accent text-sm whitespace-nowrap', voice.settings.mode !== 'off' && 'border-primary/40 bg-primary/10 text-primary')}
+            title="Automatically read AI responses aloud"
+          >
+            {voice.settings.mode === 'off' ? '🔇 Voice off' : '🔊 Voice on'}
+          </button>
+          <button onClick={() => window.dispatchEvent(new CustomEvent('teamily:command-palette'))} className="hidden sm:inline-flex px-3 py-2 rounded-xl border hover:bg-accent text-xs" title="Command palette (⌘K)">⌘K</button>
           <button onClick={() => setShowAddAgent(true)} className="px-3 py-2 rounded-xl border hover:bg-accent text-sm">+ Agent</button>
           <button onClick={() => setShowFutures(v => !v)} className="px-3 py-2 rounded-xl border hover:bg-accent text-sm">Futures</button>
           <button onClick={exportChat} className="px-3 py-2 rounded-xl border hover:bg-accent text-sm">Export</button>
@@ -516,13 +533,14 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
         <div className="px-4 md:px-5 py-3 border-b bg-muted/30">
           <div className="flex flex-wrap gap-2">
             {[
-              {label:'Summarize (soon)', action: () => setInput('Summarize this conversation and list key decisions.')},
-              {label:'Action items (soon)', action: () => setInput('Extract action items with owners and deadlines from this chat.')},
-              {label:'Voice mode (future)', action: () => {}},
-              {label:'File upload (future)', action: () => {}},
-              {label:'Realtime presence (future)', action: () => {}},
+              {label:'✨ Summarize', action: () => setInput('Summarize this conversation and list key decisions.')},
+              {label:'✅ Action items', action: () => setInput('Extract action items with owners and deadlines from this chat.')},
+              {label: voice.settings.mode === 'off' ? '🔊 Enable voice replies' : '🔇 Mute voice replies', action: () => voice.updateSettings({ mode: voice.settings.mode === 'off' ? 'assistant' : 'off' })},
+              {label:'🔈 Read latest reply', action: () => { const last = [...messages].reverse().find(m => m.role === 'ASSISTANT'); if (last) voice.speak(last.content, last.id); }},
+              {label:'⌘K Command palette', action: () => window.dispatchEvent(new CustomEvent('teamily:command-palette'))},
+              {label:'🎛️ Voice settings', action: () => { window.dispatchEvent(new CustomEvent('teamily:navigate', { detail: { view: 'settings' } })); window.dispatchEvent(new CustomEvent('teamily:settings-tab', { detail: { tab: 'voice' } })); }},
             ].map(f => (
-              <button key={f.label} onClick={f.action} className="px-3 py-1.5 text-xs rounded-full border bg-background hover:bg-accent">{f.label}</button>
+              <button key={f.label} onClick={f.action} className="px-3 py-1.5 text-xs rounded-full border bg-background hover:bg-accent transition-colors">{f.label}</button>
             ))}
           </div>
         </div>
@@ -587,7 +605,12 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
               <button type="button" onClick={() => setShowAttachments(!showAttachments)} className="p-2 rounded-xl hover:bg-accent transition-colors" title="Attach">
                 {Icons.Paperclip}
               </button>
-              <button type="button" className="p-2 rounded-xl hover:bg-accent transition-colors" title="Voice message (future)">
+              <button
+                type="button"
+                onClick={dictation.toggle}
+                className={cn('p-2 rounded-xl transition-colors', dictation.isListening ? 'bg-destructive text-destructive-foreground animate-pulse' : 'hover:bg-accent')}
+                title={dictation.supported ? 'Dictate message with your voice' : 'Voice dictation requires Chrome or Edge'}
+              >
                 {Icons.Mic}
               </button>
               <button type="submit" disabled={!input.trim() || isLoading} className="p-2 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed">
@@ -595,8 +618,13 @@ export function ChatView({ selectedChatId, onSelectChat }: ChatViewProps) {
               </button>
             </div>
           </div>
+          {(dictation.isListening || dictation.interim || dictation.error) && (
+            <div className="text-xs px-2 text-primary">
+              {dictation.isListening ? `🎙️ Listening… ${dictation.interim}` : dictation.error}
+            </div>
+          )}
           <p className="text-xs text-muted-foreground text-center">
-            Press Enter to send, Shift+Enter for new line. Type @ to mention agents.
+            Press Enter to send, Shift+Enter for new line. Click the mic to dictate. AI replies can be read aloud.
           </p>
         </form>
         </div>
@@ -660,6 +688,9 @@ function MessageBubble({ message, isOwn }: { message: Message; isOwn: boolean })
   const isAgent = !!message.agent;
   const senderName = isAgent ? message.agent?.name : message.sender?.name;
   const senderAvatar = isAgent ? message.agent?.type : message.sender?.avatar;
+  const voice = useVoice();
+  const canSpeak = !!message.content?.trim() && (message.role !== 'USER' || voice.settings.mode === 'all');
+  const isSpeakingThis = voice.speaking && voice.speakingId === message.id;
 
   return (
     <div className={cn('flex gap-3', isOwn && 'flex-row-reverse')}>
@@ -686,6 +717,19 @@ function MessageBubble({ message, isOwn }: { message: Message; isOwn: boolean })
         </div>
         <div className={cn('inline-block px-4 py-3 rounded-2xl border shadow-sm text-left', isOwn ? 'bg-primary text-primary-foreground border-primary/20 rounded-br-md' : isAgent ? 'bg-card border-purple-200/60 dark:border-purple-800/40 rounded-bl-md' : 'bg-card rounded-bl-md')}>
           <p className="whitespace-pre-wrap text-sm leading-6">{message.content}</p>
+          {canSpeak && (
+            <button
+              type="button"
+              onClick={() => voice.toggleSpeak(message.content, message.id)}
+              className={cn(
+                'mt-2 inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full border transition-colors',
+                isSpeakingThis ? 'bg-primary/15 text-primary border-primary/30' : 'border-border text-muted-foreground hover:text-foreground hover:bg-accent'
+              )}
+              title={isSpeakingThis ? 'Stop speaking' : 'Read this message aloud'}
+            >
+              {isSpeakingThis ? '⏹ Stop' : '🔊 Listen'}
+            </button>
+          )}
         </div>
       </div>
     </div>

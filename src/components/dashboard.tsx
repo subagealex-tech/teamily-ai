@@ -8,6 +8,7 @@ import { SettingsView } from './settings-view';
 import { SecondBrain } from './second-brain';
 import { SkillsView } from './skills-view';
 import { AgentsView } from './agents-view';
+import { AiToolsView } from './ai-tools-view';
 import { cn } from '@/lib/utils';
 
 const Icons = {
@@ -235,10 +236,15 @@ const Icons = {
       <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" />
     </svg>
   ),
+  Tools: (
+    <svg className="w-5 h-5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 10V3L4 14h7v7l9-11h-7z" />
+    </svg>
+  ),
 };
 
 export function Dashboard() {
-  const [activeView, setActiveView] = useState<'dashboard' | 'chats' | 'artifacts' | 'agents' | 'teams' | 'brain' | 'settings' | 'docs' | 'skills'>('dashboard');
+  const [activeView, setActiveView] = useState<'dashboard' | 'tools' | 'chats' | 'artifacts' | 'agents' | 'teams' | 'brain' | 'settings' | 'docs' | 'skills'>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
@@ -265,7 +271,8 @@ export function Dashboard() {
     { id: 'docs', label: 'Documentation', icon: Icons.Book, count: 0 },
     { id: 'chats', label: 'Chats', icon: Icons.MessageSquare, count: 0 },
     { id: 'artifacts', label: 'Artifacts', icon: Icons.FileText, count: 0 },
-    { id: 'skills', label: 'Skills', icon: Icons.Skills, count: 195 },
+    { id: 'tools', label: 'AI Tools', icon: Icons.Tools, count: 0 },
+    { id: 'skills', label: 'Skills', icon: Icons.Skills, count: 200 },
     { id: 'agents', label: 'Agents', icon: Icons.Bot, count: 0 },
     { id: 'brain', label: 'Second Brain', icon: Icons.Brain, count: 9 },
     { id: 'teams', label: 'Teams', icon: Icons.Users, count: 0 },
@@ -331,6 +338,7 @@ export function Dashboard() {
             />
           )}
           {activeView === 'agents' && <AgentsView key={`agents-${refreshKey}`} />}
+          {activeView === 'tools' && <AiToolsView key={`tools-${refreshKey}`} />}
           {activeView === 'brain' && <SecondBrain key={`brain-${refreshKey}`} />}
           {activeView === 'teams' && <TeamsView key={`teams-${refreshKey}`} />}
           {activeView === 'settings' && <SettingsView key={`settings-${refreshKey}`} />}
@@ -493,6 +501,7 @@ function DashboardHome({ onNavigate }: { onNavigate: (view: string) => void }) {
   const quickActions = [
     { label: 'Start Chat', desc: 'Message your team and agents', icon: '💬', action: () => onNavigate('chats') },
     { label: 'Create Artifact', desc: 'Docs, code, and more', icon: '📄', action: () => onNavigate('artifacts') },
+    { label: 'AI Tools', desc: 'Firecrawl web tools & workbench', icon: '⚡', action: () => onNavigate('tools') },
     { label: 'Run Agents', desc: 'Test and manage AI agents', icon: '🤖', action: () => onNavigate('agents') },
     { label: 'Open Memory', desc: 'Explore your second brain', icon: '🧠', action: () => onNavigate('brain') },
   ];

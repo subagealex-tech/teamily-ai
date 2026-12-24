@@ -3,6 +3,8 @@ import { SKILL_DETAILS, buildSkillList, getSkillContent, normalizeSkillName, res
 import { getAIClient } from './ai-client';
 import { getRelevantMemories, storeMemory } from '@/memory/index';
 import { agentOrchestrator } from '@/orchestrator';
+import { getFirecrawlStatus, runAITool, summarizeToolOutput } from './firecrawl';
+import { FIRECRAWL_SKILL_LIST } from './firecrawl-skills';
 
 export interface JarvisAction {
   type: string;
@@ -70,7 +72,14 @@ export const JARVIS_TOOLS: OpenAICompatibleTool[] = [
   { type: 'function', function: { name: 'search_memory', description: 'Semantically search stored memories.', parameters: obj({ query: str }, ['query']) } },
   { type: 'function', function: { name: 'list_memories', description: 'List recent memories.', parameters: obj({}) } },
   { type: 'function', function: { name: 'forget_memory', description: 'Delete a memory by ID or matching text.', parameters: obj({ target: str }, ['target']) } },
-  { type: 'function', function: { name: 'navigate', description: 'Open a view in the app. view: dashboard|chats|artifacts|agents|skills|brain|teams|settings|docs. Optionally pass target_id to select an item.', parameters: obj({ view: str, target_id: str }, ['view']) } },
+  { type: 'function', function: { name: 'navigate', description: 'Open a view in the app. view: dashboard|tools|chats|artifacts|agents|skills|brain|teams|settings|docs. Optionally pass target_id to select an item.', parameters: obj({ view: str, target_id: str }, ['view']) } },
+  { type: 'function', function: { name: 'firecrawl_search', description: 'Search the live web via Firecrawl (or built-in keyless discovery). Returns real URLs and snippets; use before answering current-event questions.', parameters: obj({ query: str, limit: { type: 'integer' }, hydrate: { type: 'boolean' } }, ['query']) } },
+  { type: 'function', function: { name: 'firecrawl_scrape', description: 'Read a URL and return clean markdown content via Firecrawl or direct HTTP fallback.', parameters: obj({ url: str, max_age: { type: 'integer' } }, ['url']) } },
+  { type: 'function', function: { name: 'firecrawl_map', description: 'Discover URLs on a website.', parameters: obj({ url: str, search: str, limit: { type: 'integer' } }, ['url']) } },
+  { type: 'function', function: { name: 'firecrawl_crawl', description: 'Crawl a website for multi-page markdown (requires Firecrawl API key).', parameters: obj({ url: str, limit: { type: 'integer' } }, ['url']) } },
+  { type: 'function', function: { name: 'firecrawl_agent', description: 'Autonomous Firecrawl research agent for open-ended data gathering (requires Firecrawl API key).', parameters: obj({ prompt: str }, ['prompt']) } },
+  { type: 'function', function: { name: 'firecrawl_status', description: 'Check whether Firecrawl Cloud is connected, where the key comes from, and run a live smoke test.', parameters: obj({ smoke_test: { type: 'boolean' } }) } },
+  { type: 'function', function: { name: 'install_firecrawl_skill', description: 'Install all 5 Firecrawl build skills and Firecrawl web tools onto a named agent.', parameters: obj({ agent: str }, ['agent']) } },
 ];
 
 const TYPE_ALIASES: Record<string, string> = {
@@ -88,6 +97,7 @@ const VIEWS: Record<string, string> = {
   artifacts: 'artifacts', artifact: 'artifacts', agents: 'agents', agent: 'agents',
   skills: 'skills', skill: 'skills', brain: 'brain', memory: 'brain', memories: 'brain',
   teams: 'teams', settings: 'settings', docs: 'docs', documentation: 'docs',
+  tools: 'tools', 'ai tools': 'tools', 'ai-tools': 'tools', firecrawl: 'tools',
 };
 
 function matchAgent(name: string) {
@@ -387,6 +397,61 @@ export async function executeJarvisTool(name: string, args: Record<string, any>,
         return { ok: true, message: `Opening ${view}...`, actions: [{ type: 'navigate', label: `Open ${view}`, navigateTo: view, targetId: args.target_id }] };
       }
 
+      case 'firecrawl_status': {
+        const status = await getFirecrawlStatus(userId);
+        let smoke = '';
+        if (args.smoke_test && status.connected) {
+          const test = await runAITool('smoke_test', {}, userId);
+          smoke = test.success ? `\nSmoke test: ✓ passed (${test.durationMs}ms)` : `\nSmoke test: ✗ ${test.error}`;
+          await prisma.toolRun.create({ data: { userId, tool: 'smoke_test', provider: test.provider, input: {}, output: test.data as any, error: test.error, status: test.success ? 'SUCCESS' : 'FAILED', durationMs: test.durationMs, source: 'jarvis' } }).catch(() => {});
+        }
+        return {
+          ok: true,
+          message: `Firecrawl: ${status.connected ? `connected (${status.mode}, key from ${status.keySource})` : 'not connected — built-in web fallback active'}${smoke}`,
+          data: status,
+          actions: [{ type: 'navigate', label: 'Open AI Tools', navigateTo: 'tools' }],
+        };
+      }
+
+      case 'firecrawl_search':
+      case 'firecrawl_scrape':
+      case 'firecrawl_map':
+      case 'firecrawl_crawl':
+      case 'firecrawl_agent': {
+        const tool = name.replace('firecrawl_', '');
+        const input: Record<string, any> = { ...args };
+        if (input.max_age !== undefined) { input.maxAge = input.max_age; delete input.max_age; }
+        const result = await runAITool(tool, input, userId);
+        await prisma.toolRun.create({
+          data: {
+            userId, tool, provider: result.provider, input, output: result.data as any,
+            error: result.error, status: result.success ? 'SUCCESS' : 'FAILED',
+            durationMs: result.durationMs, source: 'jarvis',
+          },
+        }).catch(() => {});
+        if (!result.success) return { ok: false, message: result.error || 'Tool failed', data: result, actions: [{ type: 'navigate', label: 'Open AI Tools', navigateTo: 'tools' }] };
+        return {
+          ok: true,
+          message: summarizeToolOutput(result),
+          data: result.data,
+          actions: [{ type: 'navigate', label: 'Open AI Tools', navigateTo: 'tools' }],
+        };
+      }
+
+      case 'install_firecrawl_skill': {
+        const agent = await matchAgent(args.agent);
+        if (!agent) return notFound('Agent', args.agent);
+        const skills = Array.from(new Set([...agent.skills, ...FIRECRAWL_SKILL_LIST.map(s => s.name)]));
+        const tools = Array.from(new Set([...agent.tools, 'firecrawl_search', 'firecrawl_scrape', 'firecrawl_map']));
+        const updated = await prisma.agent.update({ where: { id: agent.id }, data: { skills, tools } });
+        return {
+          ok: true,
+          message: `Installed ${FIRECRAWL_SKILL_LIST.length} Firecrawl build skills and ${tools.length} total tools on "${updated.name}".`,
+          data: updated,
+          actions: [{ type: 'navigate', label: 'Open Agents', navigateTo: 'agents', targetId: updated.id, id: updated.id }],
+        };
+      }
+
       default:
         return { ok: false, message: `Unknown tool "${name}".` };
     }
@@ -426,10 +491,17 @@ ${skills.map(s => `- ${s.name} [${s.frontmatter?.category || 'general'}]: ${s.de
 
 ${assignedSkillsMarkdown ? `=== FULL INSTRUCTIONS OF EVERY SKILL ASSIGNED TO ANY AGENT (you can use all of these yourself) ===${assignedSkillsMarkdown}` : ''}
 
+Firecrawl integration (from https://github.com/firecrawl/firecrawl/tree/main/skills):
+- Bundled build skills: ${FIRECRAWL_SKILL_LIST.map(s => s.name).join(', ')}. Use get_skill to read one before writing web-data code, or install_firecrawl_skill to equip an agent.
+- Live web tools: firecrawl_search, firecrawl_scrape, firecrawl_map, firecrawl_crawl, firecrawl_agent, firecrawl_status (also available in the AI Tools page).
+- Route to the narrowest endpoint: /search for discovery, /scrape for a known URL, /interact for clicks/forms, /crawl + /map for sites, /agent for open-ended research.
+- Without a Firecrawl API key, search and scrape use built-in keyless discovery/direct HTTP; crawl, map-hydration, interact, parse and agent mode require a key (guide the user to AI Tools → Connection).
+
 Rules:
 1. For any action (create/update/delete/run/attach/navigate/save), CALL THE APPROPRIATE TOOL. Never merely describe an action you can perform.
 2. When a task calls for a specific skill, use get_skill to load its exact instructions and apply_skill to do the work yourself, OR delegate with run_agent to the agent that owns that skill (prefer run_agent when the user names an agent).
 3. When the user asks to "summarize chat X" or "read artifact X", call get_chat_messages / get_artifact first and summarize the real content.
-4. If a tool returns an error, report it honestly and suggest a fix.
-5. Keep your final answer concise and concrete: state what you did and the result. Use the tool outputs as ground truth, never invent data.`;
+4. For current facts, URLs, or page content, call firecrawl_search / firecrawl_scrape first and cite the real sources. Never invent web data.
+5. If a tool returns an error, report it honestly and suggest a fix.
+6. Keep your final answer concise and concrete: state what you did and the result. Use the tool outputs as ground truth, never invent data.`;
 }

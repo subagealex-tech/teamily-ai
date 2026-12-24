@@ -1,3 +1,5 @@
+import { FIRECRAWL_BUILD_SKILLS } from './firecrawl-skills';
+
 export const SKILL_DETAILS: Record<string, { content: string; frontmatter: Record<string, string>; path: string }> = {
   'code-reviewer': {
     path: 'skills/code-reviewer.md',
@@ -130,6 +132,9 @@ export const SKILL_DETAILS: Record<string, { content: string; frontmatter: Recor
     content: `# Clinical Decision Support\n\nClinical decision support for healthcare applications.\n\n## Safeguards\n\n- Evidence-based recommendations\n- Clinician oversight\n- Regulatory compliance\n- Patient safety`,
   },
 };
+
+// Bundled Firecrawl build skills from https://github.com/firecrawl/firecrawl/tree/main/skills
+Object.assign(SKILL_DETAILS, FIRECRAWL_BUILD_SKILLS);
 
 export const buildSkillList = () => Object.entries(SKILL_DETAILS).map(([name, detail]) => ({
   name,

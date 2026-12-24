@@ -35,6 +35,8 @@ const NAV_MAP: Record<string, { view: string; label: string }> = {
   settings: { view: 'settings', label: 'Settings' },
   docs: { view: 'docs', label: 'Documentation' },
   documentation: { view: 'docs', label: 'Documentation' },
+  tools: { view: 'tools', label: 'AI Tools' },
+  firecrawl: { view: 'tools', label: 'AI Tools' },
 };
 
 const TYPE_ALIASES: Record<string, string> = {
@@ -215,7 +217,8 @@ async function runCommand(
       `**Chats:** "create chat <name>", "list chats", "open chat <name>", "send message to <chat>: <text>", "delete chat <name>"\n` +
       `**Artifacts:** "create artifact <title>", "list artifacts", "open artifact <name>", "delete artifact <name>"\n` +
       `**Memory:** "remember <fact>", "search memory <query>", "list memories", "forget <id>"\n` +
-      `**Navigation:** "open agents", "open skills", "open docs", "open settings"\n\n` +
+      `**Web / Firecrawl:** "firecrawl status", "firecrawl search <query>", "scrape <url>", "open tools"\n` +
+      `**Navigation:** "open agents", "open skills", "open tools", "open docs", "open settings"\n\n` +
       `Anything else? I'll answer with your configured AI provider.`,
       ['Status', 'List agents', 'List skills', 'List chats']
     );
@@ -516,6 +519,37 @@ async function runCommand(
     return byContent.count > 0
       ? ok(`🗑️ Forgotten ${byContent.count} memory(s) matching "${target}".`, ['List memories'])
       : ok(`No memory found for "${target}".`, ['List memories']);
+  }
+
+  // ===== FIRECRAWL / AI TOOLS COMMANDS =====
+  const toolCtx = { userId, userName, preferredModel };
+  if (lower === 'firecrawl status' || lower === 'check firecrawl' || lower === 'firecrawl') {
+    const status = await executeJarvisTool('firecrawl_status', { smoke_test: true }, toolCtx);
+    return ok(status.message, ['Open tools', 'Firecrawl search AI agents'], status.actions);
+  }
+
+  if (/^(?:firecrawl\s+)?(?:web\s+)?(?:search|find|lookup)\s+(?!memory|memories)/i.test(lower) && !/^(search|find|recall)\s+(?:memory|memories)/.test(lower)) {
+    const query = raw.replace(/^(?:firecrawl\s+)?(?:web\s+)?(?:search|find|lookup)\s+/i, '').trim();
+    if (query) {
+      const outcome = await executeJarvisTool('firecrawl_search', { query, limit: 5 }, toolCtx);
+      return ok(`🔎 ${outcome.message}`, ['Open tools', 'Scrape a URL'], outcome.actions);
+    }
+  }
+
+  if (/^(?:firecrawl\s+)?(?:scrape|read|extract)\s+https?:\/\//i.test(lower)) {
+    const url = raw.match(/https?:\/\/\S+/)?.[0];
+    if (url) {
+      const outcome = await executeJarvisTool('firecrawl_scrape', { url }, toolCtx);
+      return ok(`📄 ${outcome.message.slice(0, 2400)}`, ['Open tools', 'Firecrawl status'], outcome.actions);
+    }
+  }
+
+  if (/^install\s+firecrawl\s+(?:skills?\s+)?(?:on|to|for)?\s*(?:agent\s+)?/i.test(lower)) {
+    const agentName = raw.replace(/^install\s+firecrawl\s+(?:skills?\s+)?(?:on|to|for)?\s*(?:agent\s+)?/i, '').trim();
+    if (agentName) {
+      const outcome = await executeJarvisTool('install_firecrawl_skill', { agent: agentName }, toolCtx);
+      return ok(outcome.message, ['List agents', 'Open tools'], outcome.actions);
+    }
   }
 
   // ===== NAVIGATION =====

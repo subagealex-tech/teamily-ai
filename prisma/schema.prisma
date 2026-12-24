@@ -23,9 +23,14 @@ model User {
   sessions      Session[]
   preferences   UserPreferences?
   apiKeys       ApiKey[]
+  toolRuns      ToolRun[]
   chatParticipations ChatParticipant[]
   artifactCollaborations ArtifactCollaborator[]
-  
+  secondBrainSources    SecondBrainSource[]
+  secondBrainConcepts   SecondBrainConcept[]
+  secondBrainLinks      SecondBrainLink[]
+  secondBrainEvents     SecondBrainEvent[]
+
   @@map("users")
 }
 
@@ -417,4 +422,101 @@ model ApiKey {
 
   @@unique([userId, provider])
   @@map("api_keys")
+}
+
+model ToolRun {
+  id         String   @id @default(cuid())
+  userId     String
+  tool       String
+  provider   String   @default("built-in")
+  input      Json
+  output     Json?
+  error      String?
+  status     String   @default("SUCCESS")
+  durationMs Int      @default(0)
+  source     String   @default("web")
+  createdAt  DateTime @default(now())
+
+user       User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("tool_runs")
+}
+
+model SecondBrainSource {
+  id            String    @id @default(cuid())
+  userId        String
+  title         String
+  type          String   @default("note")
+  author        String?
+  url           String?
+  summary       String?
+  content       String   @default("")
+  keyTakeaways  String?
+  tags          String[] @default([])
+  domains       String[] @default([])
+  status        String   @default("ready")
+  error         String?
+  processedAt   DateTime?
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("second_brain_sources")
+}
+
+model SecondBrainConcept {
+  id            String   @id @default(cuid())
+  userId        String
+  title         String
+  slug          String   @default("")
+  definition    String?
+  body          String?
+  summary       String?
+  type          String   @default("concept")
+  domain        String?
+  tags          String[] @default([])
+  importance    Float    @default(0.5)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, slug])
+  @@index([userId, createdAt])
+  @@map("second_brain_concepts")
+}
+
+model SecondBrainLink {
+  id            String   @id @default(cuid())
+  userId        String
+  sourceType    String   @default("CONCEPT")
+  sourceId      String
+  targetType    String   @default("CONCEPT")
+  targetId      String
+  relation      String   @default("related")
+  weight        Float    @default(1)
+  createdAt     DateTime @default(now())
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, sourceType, sourceId])
+  @@index([userId, targetType, targetId])
+  @@map("second_brain_links")
+}
+
+model SecondBrainEvent {
+  id            String   @id @default(cuid())
+  userId        String
+  type          String
+  title         String
+  body          String?
+  createdAt     DateTime @default(now())
+
+  user          User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, createdAt])
+  @@map("second_brain_events")
 }

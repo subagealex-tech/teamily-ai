@@ -3,8 +3,10 @@
 import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { signOut } from 'next-auth/react';
+import { useVoice } from './voice-provider';
+import { DEFAULT_VOICE_SETTINGS, NEURAL_VOICES, VOICE_STORAGE_KEY } from '@/lib/voice-utils';
 
-type Tab = 'profile' | 'preferences' | 'api' | 'ai' | 'system';
+type Tab = 'profile' | 'preferences' | 'api' | 'ai' | 'voice' | 'system';
 
 const FREE_AI_PROVIDERS = [
   { id: 'groq', name: 'Groq', description: 'Ultra-fast inference', free: true, keyPlaceholder: 'gsk_...', models: ['openai/gpt-oss-120b', 'openai/gpt-oss-20b', 'qwen/qwen3.8-27b', 'llama-3.3-70b-versatile'], speed: 'Very Fast', context: '32K-128K', docs: 'https://console.groq.com' },
@@ -28,6 +30,8 @@ function applyTheme(theme: string) {
 
 export function SettingsView() {
   const [activeTab, setActiveTab] = useState<Tab>('profile');
+  const voice = useVoice();
+  const [voiceStatus, setVoiceStatus] = useState<{ neuralTts: boolean; provider: string | null; ttsModel?: string; sttModel?: string; neuralVoices?: string[] } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [status, setStatus] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
@@ -103,6 +107,22 @@ export function SettingsView() {
 
     load();
   }, []);
+
+  useEffect(() => {
+    const onTab = (e: Event) => {
+      const tab = (e as CustomEvent).detail?.tab;
+      if (tab) setActiveTab(tab as Tab);
+    };
+    window.addEventListener('teamily:settings-tab', onTab);
+    return () => window.removeEventListener('teamily:settings-tab', onTab);
+  }, []);
+
+  useEffect(() => {
+    fetch('/api/voice/status')
+      .then(r => r.ok ? r.json() : null)
+      .then(j => { if (j) setVoiceStatus(j); })
+      .catch(() => {});
+  }, [configuredKeys]);
 
   const saveProfile = async () => {
     setSaving(true);
@@ -197,6 +217,7 @@ export function SettingsView() {
       profile: { name, email, avatar },
       preferences: { theme, language, notificationsEnabled, emailNotifications },
       aiDefaults: { defaultProvider, defaultModel },
+      voice: voice.settings,
       configuredKeys: Object.keys(configuredKeys).filter((k) => configuredKeys[k]),
       exportedAt: new Date().toISOString(),
     };
@@ -214,6 +235,8 @@ export function SettingsView() {
     localStorage.removeItem('teamily_default_provider');
     localStorage.removeItem('teamily_default_model');
     localStorage.removeItem('teamily_theme');
+    localStorage.removeItem(VOICE_STORAGE_KEY);
+    voice.updateSettings(DEFAULT_VOICE_SETTINGS);
     showStatus('success', 'Local settings cache cleared');
   };
 
@@ -247,6 +270,7 @@ export function SettingsView() {
           ['preferences', 'Preferences'],
           ['api', 'API Keys'],
           ['ai', 'AI Providers'],
+          ['voice', 'Voice'],
           ['system', 'System'],
         ] as [Tab, string][]).map(([tab, label]) => (
           <button
@@ -438,6 +462,156 @@ export function SettingsView() {
                   <li>• <strong>Ollama</strong> - Run models locally, no API key needed</li>
                   <li>• <strong>Together AI</strong> - Free credits on signup</li>
                 </ul>
+              </div>
+            </section>
+          )}
+
+          {activeTab === 'voice' && (
+            <section className="space-y-5">
+              <div className="p-4 border rounded-lg space-y-4">
+                <div>
+                  <h3 className="font-semibold">Voice Replies</h3>
+                  <p className="text-xs text-muted-foreground">Have Teamily read AI responses aloud automatically in Chats, Jarvis, and AI Tools. Every reply also has a 🔊 Listen button.</p>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-2">Auto-speak mode</label>
+                  <div className="flex flex-wrap gap-2">
+                    {([
+                      ['off', 'Off', 'Manual 🔊 button only'],
+                      ['assistant', 'AI replies', 'Speak every assistant response'],
+                      ['all', 'All messages', 'Speak user & AI messages'],
+                    ] as const).map(([mode, label, hint]) => (
+                      <button
+                        key={mode}
+                        onClick={() => voice.updateSettings({ mode })}
+                        className={cn('px-3 py-2 text-left text-sm rounded-lg border transition-colors', voice.settings.mode === mode ? 'border-primary bg-primary/10 text-primary' : 'hover:bg-accent')}
+                      >
+                        <div className="font-medium">{label}</div>
+                        <div className="text-[11px] text-muted-foreground">{hint}</div>
+                      </button>
+                    ))}
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-2">Speech engine</label>
+                  <div className="flex flex-wrap gap-2">
+                    <button
+                      onClick={() => voice.updateSettings({ engine: 'browser' })}
+                      className={cn('px-3 py-2 text-sm rounded-lg border', voice.settings.engine === 'browser' ? 'border-primary bg-primary/10 text-primary' : 'hover:bg-accent')}
+                    >
+                      🔈 Built-in browser voice <span className="text-[11px] text-muted-foreground">(free, instant)</span>
+                    </button>
+                    <button
+                      onClick={() => voice.updateSettings({ engine: 'neural' })}
+                      className={cn('px-3 py-2 text-sm rounded-lg border', voice.settings.engine === 'neural' ? 'border-primary bg-primary/10 text-primary' : 'hover:bg-accent')}
+                    >
+                      ✨ Neural cloud voice <span className="text-[11px] text-muted-foreground">{voiceStatus?.neuralTts ? `(${voiceStatus.provider})` : '(needs OpenAI/Groq key)'}</span>
+                    </button>
+                  </div>
+                  {!voiceStatus?.neuralTts && (
+                    <p className="text-xs text-muted-foreground mt-2">
+                      Add an OpenAI or Groq key in <button onClick={() => setActiveTab('ai')} className="text-primary hover:underline">AI Providers</button> to unlock neural TTS &amp; Whisper transcription. Browser voice works with no key.
+                    </p>
+                  )}
+                </div>
+                <div className="grid gap-3 md:grid-cols-2">
+                  {voice.settings.engine === 'browser' ? (
+                    <div>
+                      <label className="block text-sm font-medium mb-1">System voice</label>
+                      <select
+                        value={voice.settings.voiceURI}
+                        onChange={e => voice.updateSettings({ voiceURI: e.target.value })}
+                        className="w-full px-3 py-2 border rounded-lg bg-background text-sm"
+                      >
+                        <option value="">Auto (match language)</option>
+                        {voice.voices.map(v => (
+                          <option key={v.voiceURI} value={v.voiceURI}>{v.name} ({v.lang})</option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <div>
+                      <label className="block text-sm font-medium mb-1">Neural voice</label>
+                      <select
+                        value={voice.settings.neuralVoice}
+                        onChange={e => voice.updateSettings({ neuralVoice: e.target.value })}
+                        className="w-full px-3 py-2 border rounded-lg bg-background text-sm"
+                      >
+                        {(voiceStatus?.neuralVoices || NEURAL_VOICES.openai).map(v => (
+                          <option key={v} value={v}>{v}</option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+                  <div>
+                    <label className="block text-sm font-medium mb-1">Voice language</label>
+                    <select
+                      value={voice.settings.language}
+                      onChange={e => voice.updateSettings({ language: e.target.value })}
+                      className="w-full px-3 py-2 border rounded-lg bg-background text-sm"
+                    >
+                      {['en-US', 'en-GB', 'es-ES', 'fr-FR', 'de-DE', 'ar-SA', 'hi-IN', 'ja-JP', 'zh-CN'].map(l => (
+                        <option key={l} value={l}>{l}</option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+                <div className="grid gap-4 md:grid-cols-3">
+                  {([
+                    ['rate', 'Speed', 0.5, 2, 0.05],
+                    ['pitch', 'Pitch', 0.5, 2, 0.05],
+                    ['volume', 'Volume', 0, 1, 0.05],
+                  ] as const).map(([key, label, min, max, step]) => (
+                    <div key={key}>
+                      <label className="flex items-center justify-between text-sm font-medium mb-1">
+                        <span>{label}</span>
+                        <span className="text-xs text-muted-foreground">{voice.settings[key].toFixed(2)}x</span>
+                      </label>
+                      <input
+                        type="range"
+                        min={min}
+                        max={max}
+                        step={step}
+                        value={voice.settings[key]}
+                        onChange={e => voice.updateSettings({ [key]: Number(e.target.value) })}
+                        className="w-full"
+                      />
+                    </div>
+                  ))}
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => voice.speak('Hello! I am Jarvis, your Teamily AI voice assistant. AI responses can now be read aloud to you.')}
+                    className="px-4 py-2 bg-primary text-primary-foreground rounded-lg hover:bg-primary/90 text-sm"
+                  >
+                    ▶ Test Voice
+                  </button>
+                  <button onClick={voice.stop} disabled={!voice.speaking} className="px-4 py-2 border rounded-lg hover:bg-accent text-sm disabled:opacity-50">
+                    ⏹ Stop
+                  </button>
+                  <span className="text-xs text-muted-foreground">Tip: press ⌘K / Ctrl+K anywhere for the command palette.</span>
+                </div>
+              </div>
+
+              <div className="p-4 border rounded-lg space-y-3">
+                <h3 className="font-semibold">Voice Input (Dictation)</h3>
+                <div>
+                  <label className="block text-sm font-medium mb-1">Dictation language</label>
+                  <select
+                    value={voice.settings.dictationLanguage}
+                    onChange={e => voice.updateSettings({ dictationLanguage: e.target.value })}
+                    className="w-full md:w-64 px-3 py-2 border rounded-lg bg-background text-sm"
+                  >
+                    {['en-US', 'en-GB', 'es-ES', 'fr-FR', 'de-DE', 'ar-SA', 'hi-IN', 'ja-JP', 'zh-CN'].map(l => (
+                      <option key={l} value={l}>{l}</option>
+                    ))}
+                  </select>
+                </div>
+                <div className="text-xs text-muted-foreground space-y-1">
+                  <p>• Browser dictation: <strong>{typeof window !== 'undefined' && ((window as any).SpeechRecognition || (window as any).webkitSpeechRecognition) ? 'Available' : 'Not available (use Chrome or Edge)'}</strong> — click the mic in Chats or Jarvis.</p>
+                  <p>• Speech playback: <strong>{voice.supported ? 'Available' : 'Not supported in this browser'}</strong> ({voice.voices.length} system voices detected)</p>
+                  <p>• Neural TTS / Whisper STT: <strong>{voiceStatus?.neuralTts ? `Available via ${voiceStatus.provider}` : 'Not configured'}</strong>{voiceStatus?.ttsModel ? ` (${voiceStatus.ttsModel} / ${voiceStatus.sttModel})` : ''}</p>
+                </div>
               </div>
             </section>
           )}

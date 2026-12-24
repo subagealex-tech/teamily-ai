@@ -2,6 +2,8 @@
 
 import { useState, useRef, useEffect } from 'react';
 import { cn } from '@/lib/utils';
+import { useVoice } from './voice-provider';
+import { useVoiceDictation } from '@/hooks/use-voice-dictation';
 
 interface Action {
   type: string;
@@ -76,11 +78,14 @@ export function JarvisAssistant() {
   ]);
   const [input, setInput] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  const [isListening, setIsListening] = useState(false);
   const [availableSkills, setAvailableSkills] = useState<string[]>([]);
   const [availableAgents, setAvailableAgents] = useState<{ name: string; skills: string[] }[]>([]);
   const [skillFilter, setSkillFilter] = useState('');
-  const recognitionRef = useRef<any>(null);
+  const voice = useVoice();
+  const dictation = useVoiceDictation({
+    onTranscript: text => setInput(prev => (prev.trim() ? `${prev.trim()} ${text}` : text)),
+    language: voice.settings.dictationLanguage,
+  });
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
@@ -145,21 +150,27 @@ export function JarvisAssistant() {
         setMessages(prev => [...prev, { id: (Date.now() + 1).toString(), role: 'assistant', content: `Error: ${data.error || 'Request failed'}`, timestamp: new Date() }]);
         return;
       }
+      const replyId = (Date.now() + 1).toString();
+      const reply = data.response || 'Done.';
       setMessages(prev => [...prev, {
-        id: (Date.now() + 1).toString(),
+        id: replyId,
         role: 'assistant',
-        content: data.response || 'Done.',
+        content: reply,
         timestamp: new Date(),
         actions: data.actions || [],
         suggestions: data.suggestions || [],
         steps: data.steps || [],
         usedTools: data.usedTools || [],
       }]);
+      voice.autoSpeak(reply, 'assistant', replyId);
       if ((data.actions || []).some((a: Action) => a.type?.includes('created') || a.type === 'agent_run')) {
         window.dispatchEvent(new Event('teamily:refresh'));
       }
     } catch {
-      setMessages(prev => [...prev, { id: (Date.now() + 1).toString(), role: 'assistant', content: 'I encountered an issue. Please try again.', timestamp: new Date() }]);
+      const errId = (Date.now() + 1).toString();
+      const errText = 'I encountered an issue. Please try again.';
+      setMessages(prev => [...prev, { id: errId, role: 'assistant', content: errText, timestamp: new Date() }]);
+      voice.autoSpeak(errText, 'assistant', errId);
     } finally {
       setIsLoading(false);
     }
@@ -175,31 +186,19 @@ export function JarvisAssistant() {
     setIsOpen(false);
   };
 
-  const toggleVoice = () => {
-    const SR = (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
-    if (!SR) {
-      alert('Voice input is not supported in this browser. Try Chrome or Edge.');
-      return;
-    }
-    if (isListening && recognitionRef.current) {
-      recognitionRef.current.stop();
-      setIsListening(false);
-      return;
-    }
-    const rec = new SR();
-    rec.lang = 'en-US';
-    rec.interimResults = false;
-    rec.onresult = (event: any) => {
-      const transcript = event.results?.[0]?.[0]?.transcript || '';
-      if (transcript) setInput(transcript);
-      setIsListening(false);
+  const sendRef = useRef(send);
+  useEffect(() => { sendRef.current = send; }, [send]);
+  useEffect(() => {
+    const onAsk = (e: Event) => {
+      const message = (e as CustomEvent).detail?.message;
+      if (typeof message === 'string' && message.trim()) {
+        setIsOpen(true);
+        sendRef.current(message);
+      }
     };
-    rec.onerror = () => setIsListening(false);
-    rec.onend = () => setIsListening(false);
-    recognitionRef.current = rec;
-    rec.start();
-    setIsListening(true);
-  };
+    window.addEventListener('teamily:jarvis-ask', onAsk);
+    return () => window.removeEventListener('teamily:jarvis-ask', onAsk);
+  }, []);
 
   const slashSuggestions = input.startsWith('/')
     ? COMMAND_GROUPS.flatMap(g => g.commands).filter(c => c.toLowerCase().includes(input.slice(1).toLowerCase())).slice(0, 5)
@@ -249,6 +248,13 @@ export function JarvisAssistant() {
               <p className="text-[11px] text-muted-foreground truncate">Agents · Skills · Chats · Memory</p>
             </div>
             <div className="ml-auto flex items-center gap-1">
+              <button
+                onClick={() => voice.updateSettings({ mode: voice.settings.mode === 'off' ? 'assistant' : 'off' })}
+                className={cn('p-1.5 rounded-lg text-xs', voice.settings.mode !== 'off' ? 'bg-primary/15 text-primary' : 'hover:bg-accent')}
+                title={voice.settings.mode === 'off' ? 'Turn on voice replies' : 'Turn off voice replies'}
+              >
+                {voice.settings.mode === 'off' ? '🔇' : '🔊'}
+              </button>
               <button onClick={() => setShowCommands(v => !v)} className={cn('p-1.5 rounded-lg text-xs', showCommands ? 'bg-primary text-primary-foreground' : 'hover:bg-accent')} title="Command palette">⌘</button>
               <button onClick={() => setIsExpanded(v => !v)} className="p-1.5 rounded-lg hover:bg-accent text-xs" title="Resize">{isExpanded ? '🗡️' : '⤢'}</button>
               <button onClick={() => setMessages([{ id: Date.now().toString(), role: 'assistant', content: 'Conversation cleared. What would you like to do?', timestamp: new Date() }])} className="p-1.5 rounded-lg hover:bg-accent text-xs" title="Clear chat">🧹</button>
@@ -313,6 +319,21 @@ export function JarvisAssistant() {
                     : 'bg-muted/80 border rounded-bl-md'
                 )}>
                   {renderText(msg.content)}
+                  {msg.role === 'assistant' && msg.content.trim() && (
+                    <button
+                      type="button"
+                      onClick={() => voice.toggleSpeak(msg.content, msg.id)}
+                      className={cn(
+                        'mt-1.5 text-[10px] px-2 py-0.5 rounded-full border transition-colors',
+                        voice.speaking && voice.speakingId === msg.id
+                          ? 'bg-primary/15 text-primary border-primary/30'
+                          : 'border-border text-muted-foreground hover:text-foreground hover:bg-background'
+                      )}
+                      title={voice.speaking && voice.speakingId === msg.id ? 'Stop speaking' : 'Read aloud'}
+                    >
+                      {voice.speaking && voice.speakingId === msg.id ? '⏹ Stop' : '🔊 Listen'}
+                    </button>
+                  )}
                 </div>
                 {msg.steps && msg.steps.length > 0 && (
                   <details className="mt-1.5 max-w-[92%]">
@@ -374,25 +395,37 @@ export function JarvisAssistant() {
           </div>
 
           {/* Input */}
-          <form onSubmit={(e) => { e.preventDefault(); send(input); }} className="p-3 border-t flex items-center gap-2 bg-background/60">
-            <button type="button" onClick={toggleVoice} className={cn('p-2 rounded-lg transition-colors', isListening ? 'bg-destructive text-destructive-foreground animate-pulse' : 'hover:bg-accent')} title="Voice input">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h10M4 7a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V7z" />
-              </svg>
-            </button>
-            <input
-              ref={inputRef}
-              type="text"
-              value={input}
-              onChange={e => setInput(e.target.value)}
-              placeholder="Ask or command Jarvis (/ for commands)..."
-              className="flex-1 px-3 py-2 border border-input rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring text-sm"
-            />
-            <button type="submit" disabled={!input.trim() || isLoading} className="p-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
-              </svg>
-            </button>
+          <form onSubmit={(e) => { e.preventDefault(); send(input); }} className="p-3 border-t bg-background/60 space-y-1.5">
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={dictation.toggle}
+                className={cn('p-2 rounded-lg transition-colors', dictation.isListening ? 'bg-destructive text-destructive-foreground animate-pulse' : 'hover:bg-accent')}
+                title={dictation.supported ? 'Voice input' : 'Voice input requires Chrome or Edge'}
+              >
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 11a7 7 0 01-7 7m0 0a7 7 0 01-7-7m7 7v4m0 0H8m4 0h10M4 7a2 2 0 012-2h12a2 2 0 012 2v12a2 2 0 01-2 2H6a2 2 0 01-2-2V7z" />
+                </svg>
+              </button>
+              <input
+                ref={inputRef}
+                type="text"
+                value={input}
+                onChange={e => setInput(e.target.value)}
+                placeholder="Ask or command Jarvis (/ for commands)..."
+                className="flex-1 px-3 py-2 border border-input rounded-lg bg-background focus:outline-none focus:ring-2 focus:ring-ring text-sm"
+              />
+              <button type="submit" disabled={!input.trim() || isLoading} className="p-2 rounded-lg bg-primary text-primary-foreground hover:bg-primary/90 transition-colors disabled:opacity-50">
+                <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 19l9 2-9-18-9 18 9-2zm0 0v-8" />
+                </svg>
+              </button>
+            </div>
+            {(dictation.isListening || dictation.interim || dictation.error) && (
+              <div className="text-[11px] px-2 text-primary">
+                {dictation.isListening ? `🎙️ Listening… ${dictation.interim}` : dictation.error}
+              </div>
+            )}
           </form>
         </div>
       )}
