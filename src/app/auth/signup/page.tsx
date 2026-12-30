@@ -2,6 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
+import { signIn } from 'next-auth/react';
 import Link from 'next/link';
 import { cn } from '@/lib/utils';
 
@@ -86,7 +87,9 @@ export default function SignUpPage() {
       if (!res.ok) {
         setErrors({ form: data.error || 'Registration failed' });
       } else {
-        router.push('/auth/signin?registered=true');
+        const signedIn = await signIn('credentials', { email, password, redirect: false });
+        if (signedIn?.ok) router.push('/');
+        else router.push('/auth/signin?registered=true');
       }
     } catch {
       setErrors({ form: 'Something went wrong' });

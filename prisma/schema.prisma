@@ -30,6 +30,7 @@ model User {
   secondBrainConcepts   SecondBrainConcept[]
   secondBrainLinks      SecondBrainLink[]
   secondBrainEvents     SecondBrainEvent[]
+  paraNotes             ParaNote[]
 
   @@map("users")
 }
@@ -457,6 +458,7 @@ model SecondBrainSource {
   domains       String[] @default([])
   status        String   @default("ready")
   error         String?
+  embedding     Json?
   processedAt   DateTime?
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt
@@ -479,6 +481,7 @@ model SecondBrainConcept {
   domain        String?
   tags          String[] @default([])
   importance    Float    @default(0.5)
+  embedding     Json?
   createdAt     DateTime @default(now())
   updatedAt     DateTime @updatedAt
 
@@ -519,4 +522,27 @@ model SecondBrainEvent {
 
   @@index([userId, createdAt])
   @@map("second_brain_events")
+}
+
+model ParaNote {
+  id           String   @id @default(cuid())
+  userId       String
+  title        String
+  category     String   @default("inbox")
+  type         String   @default("note")
+  status       String   @default("active")
+  content      String   @default("")
+  summary      String?
+  tags         String[] @default([])
+  related      String[] @default([])
+  conceptLinks String[] @default([])
+  pinned       Boolean  @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+
+  user         User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId, category])
+  @@index([userId, createdAt])
+  @@map("para_notes")
 }

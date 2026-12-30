@@ -1,25 +1,38 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCurrentUser } from '@/lib/auth';
-import { buildVaultFiles } from '@/lib/second-brain/vault';
-import { createZip } from '@/lib/second-brain/vault';
+import { buildVaultFiles, createZip } from '@/lib/second-brain/vault';
 
-export async function GET() {
+export async function GET(request: Request) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const [sources, concepts, links, events] = await Promise.all([
+    const format = new URL(request.url).searchParams.get('format') || 'zip';
+
+    const [sources, concepts, links, events, paraNotes] = await Promise.all([
       prisma.secondBrainSource.findMany({ where: { userId: user.id }, orderBy: { createdAt: 'desc' } }),
       prisma.secondBrainConcept.findMany({ where: { userId: user.id }, orderBy: { createdAt: 'asc' } }),
       prisma.secondBrainLink.findMany({ where: { userId: user.id } }),
       prisma.secondBrainEvent.findMany({ where: { userId: user.id }, orderBy: { createdAt: 'asc' } }),
+      prisma.paraNote.findMany({ where: { userId: user.id }, orderBy: { createdAt: 'asc' } }),
     ]);
 
-    const { files } = buildVaultFiles({ sources, concepts, links, events });
-    const archive = createZip(files);
+    const { files, manifest } = buildVaultFiles({ sources, concepts, links, events, paraNotes });
     const date = new Date().toISOString().slice(0, 10);
 
+    if (format === 'json') {
+      return new NextResponse(JSON.stringify(manifest, null, 2), {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          'Content-Disposition': `attachment; filename="second-brain-${date}.json"`,
+          'Cache-Control': 'no-store',
+        },
+      });
+    }
+
+    const archive = createZip(files);
     return new NextResponse(new Uint8Array(archive), {
       status: 200,
       headers: {

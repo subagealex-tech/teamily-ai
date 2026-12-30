@@ -6,6 +6,7 @@ import { getAIClient, AIClient } from '@/lib/ai-client';
 import { getRelevantMemories, storeMemory } from '@/memory/index';
 import { agentOrchestrator } from '@/orchestrator';
 import { JARVIS_TOOLS, JarvisAction, JarvisContext, buildJarvisSystemPrompt, executeJarvisTool } from '@/lib/jarvis-tools';
+import { DEFAULT_JARVIS_ORCHESTRATOR_PROMPT } from '@/lib/jarvis-orchestrator-prompt';
 
 interface JarvisResult {
   response: string;
@@ -74,7 +75,8 @@ export async function POST(request: NextRequest) {
           ? body.history.slice(-8).filter((h: any) => (h.role === 'user' || h.role === 'assistant') && typeof h.content === 'string')
               .map((h: any) => ({ role: h.role, content: h.content.slice(0, 1200) }))
           : [];
-        const result = await runAIToolLoop(ai, message, history, ctx);
+        const systemPromptOverride = body.mode === 'orchestrator' ? DEFAULT_JARVIS_ORCHESTRATOR_PROMPT : undefined;
+        const result = await runAIToolLoop(ai, message, history, ctx, systemPromptOverride);
         return NextResponse.json(result);
       } catch (err) {
         console.warn('Jarvis AI loop unavailable, using built-in command engine:', err instanceof Error ? err.message : err);
@@ -94,9 +96,10 @@ async function runAIToolLoop(
   ai: AIClient,
   message: string,
   history: { role: string; content: string }[],
-  ctx: JarvisContext
+  ctx: JarvisContext,
+  systemPromptOverride?: string
 ): Promise<JarvisResult & { steps?: string[]; usedTools?: string[] }> {
-  const system = await buildJarvisSystemPrompt(ctx);
+  const system = systemPromptOverride || (await buildJarvisSystemPrompt(ctx));
   const messages: any[] = [
     { role: 'system', content: system },
     ...history,

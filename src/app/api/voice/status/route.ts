@@ -18,7 +18,7 @@ export async function GET() {
     neuralTts,
     transcription: neuralTts,
     provider: creds?.provider || null,
-    ttsModel: isGroq ? 'playai-tts' : 'gpt-4o-mini-tts',
+    ttsModel: isGroq ? 'playai-tts' : 'gpt-4o-tts',
     sttModel: isGroq ? 'whisper-large-v3' : 'whisper-1',
     neuralVoices: isGroq ? NEURAL_VOICES.groq : NEURAL_VOICES.openai,
   });

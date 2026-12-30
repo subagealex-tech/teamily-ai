@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { getAIProviderCredentials } from '@/lib/ai-client';
-import { toSpeakableText } from '@/lib/voice-utils';
+import { toSpeakableText, VOICE_STYLE_INSTRUCTIONS, VoiceStyle } from '@/lib/voice-utils';
 
 export const dynamic = 'force-dynamic';
 export const runtime = 'nodejs';
@@ -33,36 +33,58 @@ export async function POST(request: NextRequest) {
     }
 
     const base = (creds.baseURL || 'https://api.openai.com/v1').replace(/\/+$/, '');
-    const model = String(body.model || (isGroq ? 'playai-tts' : 'gpt-4o-mini-tts'));
+    const isDefaultModel = !body.model;
+    const primaryModel = isGroq ? 'playai-tts' : 'gpt-4o-tts';
+    const models = isDefaultModel ? (isGroq ? [primaryModel] : [primaryModel, 'gpt-4o-mini-tts']) : [String(body.model)];
     const voice = String(body.voice || (isGroq ? 'Ava-PlayAI' : 'coral'));
-    const payload: Record<string, unknown> = { model, input, voice, response_format: 'mp3' };
-    if (body.instructions) payload.instructions = String(body.instructions).slice(0, 500);
-    if (body.speed) payload.speed = Math.min(Math.max(Number(body.speed) || 1, 0.25), 4);
+    const style = (VOICE_STYLE_INSTRUCTIONS[body.style as VoiceStyle] ? body.style as VoiceStyle : 'natural') as VoiceStyle;
+    const styleInstruction = isGroq ? '' : VOICE_STYLE_INSTRUCTIONS[style];
+    const instructions = [styleInstruction, body.instructions ? String(body.instructions).slice(0, 500) : '']
+      .filter(Boolean)
+      .join(' ');
 
-    const res = await fetch(`${base}/audio/speech`, {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${creds.apiKey}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload),
-      signal: AbortSignal.timeout(45_000),
-    });
+    let lastError = '';
 
-    if (!res.ok) {
-      const detail = await res.text().catch(() => '');
-      return NextResponse.json(
-        { error: `Speech provider returned ${res.status}: ${detail.slice(0, 300)}`, fallback: 'browser' },
-        { status: 502 }
-      );
+    for (const model of models) {
+      const payload: Record<string, unknown> = {
+        model,
+        input,
+        voice,
+        response_format: 'mp3',
+      };
+      if (instructions) payload.instructions = instructions;
+      if (body.speed) payload.speed = Math.min(Math.max(Number(body.speed) || 1, 0.25), 4);
+
+      const res = await fetch(`${base}/audio/speech`, {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${creds.apiKey}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+        signal: AbortSignal.timeout(45_000),
+      });
+
+      if (res.ok) {
+        const audio = await res.arrayBuffer();
+        return new NextResponse(audio, {
+          status: 200,
+          headers: {
+            'Content-Type': res.headers.get('content-type') || 'audio/mpeg',
+            'Cache-Control': 'no-store',
+            'X-Voice-Provider': creds.provider,
+            'X-Voice-Model': model,
+          },
+        });
+      }
+
+      lastError = `Speech provider returned ${res.status}: ${(await res.text().catch(() => '')).slice(0, 300)}`;
+      // Fall back to the lighter, more widely available model for a transient failure
+      if (isDefaultModel && model === primaryModel && !isGroq) continue;
+      break;
     }
 
-    const audio = await res.arrayBuffer();
-    return new NextResponse(audio, {
-      status: 200,
-      headers: {
-        'Content-Type': res.headers.get('content-type') || 'audio/mpeg',
-        'Cache-Control': 'no-store',
-        'X-Voice-Provider': creds.provider,
-      },
-    });
+    return NextResponse.json(
+      { error: lastError || 'Speech generation failed', fallback: 'browser' },
+      { status: 502 }
+    );
   } catch (err) {
     console.error('Voice speak error:', err);
     return NextResponse.json(

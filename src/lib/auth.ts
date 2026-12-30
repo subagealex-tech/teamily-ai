@@ -83,7 +83,35 @@ export async function getCurrentUser() {
     }
   }
 
-  if (!userId && !email) return null;
+  if (!userId && !email) {
+    // Fall back to a default demo user so the app works without logging in.
+    let demoUser = await prisma.user.findUnique({ where: { email: 'demo@teamily.local' } });
+    if (!demoUser) {
+      try {
+        demoUser = await prisma.user.create({
+          data: {
+            email: 'demo@teamily.local',
+            name: 'Demo User',
+            passwordHash: '',
+            preferences: { create: {} },
+          },
+        });
+      } catch {
+        demoUser = await prisma.user.findUnique({ where: { email: 'demo@teamily.local' } });
+      }
+    }
+    if (demoUser) {
+      return {
+        id: demoUser.id,
+        email: demoUser.email,
+        name: demoUser.name,
+        avatar: demoUser.avatar,
+        preferences: undefined,
+        createdAt: demoUser.createdAt,
+      };
+    }
+    return null;
+  }
 
   return prisma.user.findFirst({
     where: userId ? { id: userId } : { email: email! },

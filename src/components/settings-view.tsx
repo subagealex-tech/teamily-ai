@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 import { cn } from '@/lib/utils';
 import { signOut } from 'next-auth/react';
 import { useVoice } from './voice-provider';
-import { DEFAULT_VOICE_SETTINGS, NEURAL_VOICES, VOICE_STORAGE_KEY } from '@/lib/voice-utils';
+import { DEFAULT_VOICE_SETTINGS, NEURAL_VOICES, VOICE_STYLES, VOICE_STORAGE_KEY } from '@/lib/voice-utils';
 
 type Tab = 'profile' | 'preferences' | 'api' | 'ai' | 'voice' | 'system';
 
@@ -578,6 +578,24 @@ export function SettingsView() {
                       />
                     </div>
                   ))}
+                </div>
+                <div>
+                  <label className="block text-sm font-medium mb-1">Voice style</label>
+                  <div className="flex flex-wrap gap-2">
+                    {VOICE_STYLES.map(style => (
+                      <button
+                        key={style.id}
+                        onClick={() => voice.updateSettings({ style: style.id })}
+                        title={style.hint}
+                        className={cn('px-3 py-1.5 text-sm rounded-lg border transition-colors', voice.settings.style === style.id ? 'border-primary bg-primary/10 text-primary' : 'hover:bg-accent')}
+                      >
+                        {style.label}
+                      </button>
+                    ))}
+                  </div>
+                  <p className="text-[11px] text-muted-foreground mt-1">
+                    Neural voice uses <span className="font-medium">gpt-4o-tts</span>, which sounds more natural and expressive than the older TTS model.
+                  </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button

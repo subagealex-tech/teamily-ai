@@ -1,4 +1,4 @@
-import type { SecondBrainConcept, SecondBrainEvent, SecondBrainLink, SecondBrainSource } from '@prisma/client';
+import type { ParaNote, SecondBrainConcept, SecondBrainEvent, SecondBrainLink, SecondBrainSource } from '@prisma/client';
 import { inflateRawSync } from 'node:zlib';
 import { slugify } from './ai';
 
@@ -14,6 +14,7 @@ export interface VaultManifest {
   concepts: SecondBrainConcept[];
   links: SecondBrainLink[];
   events: SecondBrainEvent[];
+  paraNotes?: ParaNote[];
 }
 
 const CRC_TABLE = (() => {
@@ -202,8 +203,10 @@ export function buildVaultFiles(input: {
   concepts: SecondBrainConcept[];
   links: SecondBrainLink[];
   events: SecondBrainEvent[];
+  paraNotes?: ParaNote[];
 }): { files: VaultFile[]; manifest: VaultManifest } {
   const { sources, concepts, links, events } = input;
+  const paraNotes = input.paraNotes || [];
   const files: VaultFile[] = [];
   const usedSourceSlugs = new Set<string>();
   const usedConceptSlugs = new Set<string>();
@@ -435,18 +438,58 @@ Point Claude Code (or any LLM) at this folder. Read \`CLAUDE.md\` first, then in
 - \`wiki/<domain>/\` — concepts
 `;
 
+  if (paraNotes.length) {
+    const usedParaSlugs = new Set<string>();
+    const paraById = new Map(paraNotes.map((p) => [p.id, p]));
+    for (const note of paraNotes) {
+      const slug = uniqueSlug(usedParaSlugs, slugify(note.title));
+      const path = `para/${note.category || 'resource'}/${slug}.md`;
+      const relatedTitles = (note.related || [])
+        .map((id) => paraById.get(id)?.title)
+        .filter((t): t is string => Boolean(t));
+      const content = [
+        '---',
+        `title: ${yamlString(note.title)}`,
+        `category: ${yamlString(note.category || 'resource')}`,
+        `tags: ${yamlList(note.tags || [])}`,
+        relatedTitles.length ? `related: [${relatedTitles.map((t) => yamlString(`[[${t}]]`)).join(', ')}]` : 'related: []',
+        `status: ${yamlString(note.status || 'active')}`,
+        '---',
+        '',
+        `# ${note.title}`,
+        '',
+        note.content || '',
+        '',
+      ].join('\n');
+      files.push({ path, content });
+    }
+
+    indexLines.push('## P.A.R.A. Notes', '');
+    const byCat = new Map<string, ParaNote[]>();
+    for (const p of paraNotes) {
+      const key = p.category || 'resource';
+      byCat.set(key, [...(byCat.get(key) || []), p]);
+    }
+    for (const [cat, group] of [...byCat.entries()].sort()) {
+      indexLines.push(`### ${cat} (${group.length})`, '');
+      for (const p of group) indexLines.push(`- [[${p.title}]]${p.summary ? ` — ${p.summary.slice(0, 160)}` : ''}`);
+      indexLines.push('');
+    }
+  }
+
   files.push({ path: 'index.md', content: indexLines.join('\n') });
   files.push({ path: 'log.md', content: logLines.join('\n') });
-  files.push({ path: 'CLAUDE.md', content: claudeMd });
-  files.push({ path: 'README.md', content: readme });
+  files.push({ path: 'CLAUDE.md', content: claudeMd.replace('- `index.md`', '- `para/<category>/` — P.A.R.A. notes (inbox, project, area, resource, archive).\n- `index.md`') });
+  files.push({ path: 'README.md', content: readme.replace('- `wiki/<domain>/` — concepts', '- `wiki/<domain>/` — concepts\n- `para/` — P.A.R.A. notes and templates') });
 
   const manifest: VaultManifest = {
     version: 1,
     exportedAt: new Date().toISOString(),
-    sources,
-    concepts,
+    sources: sources.map(({ embedding: _e, ...rest }) => rest as SecondBrainSource),
+    concepts: concepts.map(({ embedding: _e, ...rest }) => rest as SecondBrainConcept),
     links,
     events,
+    paraNotes,
   };
   files.push({ path: 'manifest.json', content: JSON.stringify(manifest, null, 2) });
 
@@ -462,8 +505,16 @@ export async function parseVaultArchive(buffer: Buffer): Promise<VaultManifest> 
   const manifestEntry = entries.get('manifest.json');
   if (!manifestEntry) throw new Error('The archive does not contain a manifest.json');
   const parsed = JSON.parse(manifestEntry.toString('utf8')) as VaultManifest;
-  if (!Array.isArray(parsed.sources) || !Array.isArray(parsed.concepts) || !Array.isArray(parsed.links)) {
-    throw new Error('The manifest is missing sources, concepts, or links');
+  if (!Array.isArray(parsed.sources) && !Array.isArray(parsed.concepts)) {
+    throw new Error('The manifest is missing sources and concepts arrays');
   }
-  return parsed;
+  return {
+    version: parsed.version || 1,
+    exportedAt: parsed.exportedAt || new Date().toISOString(),
+    sources: Array.isArray(parsed.sources) ? parsed.sources : [],
+    concepts: Array.isArray(parsed.concepts) ? parsed.concepts : [],
+    links: Array.isArray(parsed.links) ? parsed.links : [],
+    events: Array.isArray(parsed.events) ? parsed.events : [],
+    paraNotes: Array.isArray(parsed.paraNotes) ? parsed.paraNotes : [],
+  };
 }

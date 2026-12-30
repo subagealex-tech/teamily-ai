@@ -1,94 +1,88 @@
-import { NextRequest } from 'next/server';
+import { NextRequest, NextResponse } from 'next/server';
 import { getCurrentUser } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
+
+export const dynamic = 'force-dynamic';
+
+const THEMES = ['system', 'light', 'dark'] as const;
+const LANGUAGES = ['en', 'es', 'fr', 'de', 'ar', 'hi', 'ja', 'zh'] as const;
+
+function sanitizePreferences(input: any) {
+  if (!input || typeof input !== 'object') return null;
+  const preferences: Record<string, unknown> = {};
+  if (typeof input.theme === 'string' && (THEMES as readonly string[]).includes(input.theme)) {
+    preferences.theme = input.theme;
+  }
+  if (typeof input.language === 'string' && (LANGUAGES as readonly string[]).includes(input.language)) {
+    preferences.language = input.language;
+  }
+  if (typeof input.notificationsEnabled === 'boolean') preferences.notificationsEnabled = input.notificationsEnabled;
+  if (typeof input.emailNotifications === 'boolean') preferences.emailNotifications = input.emailNotifications;
+  return Object.keys(preferences).length ? preferences : null;
+}
+
+async function payload(userId: string) {
+  const [user, preferences] = await Promise.all([
+    prisma.user.findUnique({
+      where: { id: userId },
+      select: { id: true, email: true, name: true, avatar: true, createdAt: true },
+    }),
+    prisma.userPreferences.findUnique({ where: { userId } }),
+  ]);
+  return {
+    user,
+    preferences: preferences || {
+      theme: 'system',
+      language: 'en',
+      notificationsEnabled: true,
+      emailNotifications: false,
+    },
+  };
+}
 
 export async function GET() {
   try {
     const user = await getCurrentUser();
-    if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
-
-    const dbUser = await prisma.user.findUnique({
-      where: { id: user.id },
-      include: { preferences: true },
-    });
-
-    if (!dbUser) return Response.json({ error: 'User not found' }, { status: 404 });
-
-    return Response.json({
-      user: {
-        id: dbUser.id,
-        email: dbUser.email,
-        name: dbUser.name,
-        avatar: dbUser.avatar,
-        createdAt: dbUser.createdAt,
-      },
-      preferences: dbUser.preferences || {
-        theme: 'system',
-        language: 'en',
-        notificationsEnabled: true,
-        emailNotifications: false,
-      },
-    });
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return NextResponse.json(await payload(user.id));
   } catch (error) {
     console.error('User GET error:', error);
-    return Response.json({ error: 'Failed to load user settings' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to fetch user' }, { status: 500 });
   }
 }
 
 export async function PUT(request: NextRequest) {
   try {
     const user = await getCurrentUser();
-    if (!user) return Response.json({ error: 'Unauthorized' }, { status: 401 });
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const body = await request.json();
-    const { name, avatar, preferences } = body || {};
+    const body = await request.json().catch(() => ({}));
+    const data: { name?: string; avatar?: string } = {};
+    if (typeof body.name === 'string') data.name = body.name.trim().slice(0, 120) || null;
+    if (typeof body.avatar === 'string') data.avatar = body.avatar.trim().slice(0, 500) || null;
 
-    if (name !== undefined || avatar !== undefined) {
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          ...(name !== undefined ? { name: String(name) } : {}),
-          ...(avatar !== undefined ? { avatar: String(avatar) } : {}),
-        },
-      });
-    }
+    const preferences = sanitizePreferences(body.preferences);
 
-    let savedPrefs = null;
-    if (preferences && typeof preferences === 'object') {
-      const theme = ['light', 'dark', 'system'].includes(preferences.theme) ? preferences.theme : undefined;
-      const language = typeof preferences.language === 'string' ? preferences.language : undefined;
-      const notificationsEnabled = typeof preferences.notificationsEnabled === 'boolean' ? preferences.notificationsEnabled : undefined;
-      const emailNotifications = typeof preferences.emailNotifications === 'boolean' ? preferences.emailNotifications : undefined;
-
-      savedPrefs = await prisma.userPreferences.upsert({
-        where: { userId: user.id },
-        create: {
-          userId: user.id,
-          theme: theme || 'system',
-          language: language || 'en',
-          notificationsEnabled: notificationsEnabled ?? true,
-          emailNotifications: emailNotifications ?? false,
-        },
-        update: {
-          ...(theme ? { theme } : {}),
-          ...(language ? { language } : {}),
-          ...(notificationsEnabled !== undefined ? { notificationsEnabled } : {}),
-          ...(emailNotifications !== undefined ? { emailNotifications } : {}),
-        },
-      });
-    }
-
-    const dbUser = await prisma.user.findUnique({
+    const updated = await prisma.user.update({
       where: { id: user.id },
-      include: { preferences: true },
+      data: Object.keys(data).length ? data : {},
     });
 
-    return Response.json({
-      user: dbUser ? { id: dbUser.id, email: dbUser.email, name: dbUser.name, avatar: dbUser.avatar, createdAt: dbUser.createdAt } : null,
-      preferences: dbUser?.preferences || savedPrefs,
-    });
+    if (preferences) {
+      await prisma.userPreferences.upsert({
+        where: { userId: user.id },
+        create: { userId: user.id, ...preferences },
+        update: preferences,
+      });
+    }
+
+    return NextResponse.json(await payload(user.id));
   } catch (error) {
     console.error('User PUT error:', error);
-    return Response.json({ error: 'Failed to save user settings' }, { status: 500 });
+    return NextResponse.json({ error: 'Failed to update user' }, { status: 500 });
   }
+}
+
+export async function PATCH(request: NextRequest) {
+  return PUT(request);
 }

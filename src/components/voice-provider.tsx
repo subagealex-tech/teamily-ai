@@ -114,11 +114,12 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
     if (typeof window === 'undefined' || !('speechSynthesis' in window)) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(clean);
-    const selected = voices.find(v => v.voiceURI === settings.voiceURI)
+    const preferred = voices.find(v => v.voiceURI === settings.voiceURI)
+      || voices.find(v => /google us english|microsoft .* (natural|online)|samantha|serena|zira|aria|jenny|aria/i.test(v.name) && v.lang.toLowerCase().startsWith(settings.language.split('-')[0].toLowerCase()))
       || voices.find(v => v.lang === settings.language)
       || voices.find(v => v.lang.toLowerCase().startsWith(settings.language.split('-')[0].toLowerCase()));
-    if (selected) utterance.voice = selected;
-    utterance.lang = selected?.lang || settings.language;
+    if (preferred) utterance.voice = preferred;
+    utterance.lang = preferred?.lang || settings.language;
     utterance.rate = settings.rate;
     utterance.pitch = settings.pitch;
     utterance.volume = settings.volume;
@@ -144,7 +145,7 @@ export function VoiceProvider({ children }: { children: React.ReactNode }) {
         const res = await fetch('/api/voice/speak', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ text: clean, voice: settings.neuralVoice, speed: settings.rate }),
+          body: JSON.stringify({ text: clean, voice: settings.neuralVoice, style: settings.style, speed: settings.rate }),
         });
         if (!res.ok) throw new Error('Neural TTS unavailable');
         const blob = await res.blob();

@@ -48,13 +48,14 @@ export async function POST(request: NextRequest) {
     }
 
     // Save the user message first
-    await prisma.message.create({
+    const savedUserMessage = await prisma.message.create({
       data: {
         chatId: targetChatId,
         senderId: user.id,
         role: 'USER' as any,
         content: message,
         contentType: 'TEXT' as any,
+        ...(body.replyToId ? { replyToId: body.replyToId } : {}),
       },
     });
 
@@ -94,9 +95,12 @@ export async function POST(request: NextRequest) {
               }
             );
 
-            const finalText = fullText || result.messages?.[0]?.content || '';
+            // Prefer the orchestrator's clean final response (excludes raw tool-call JSON streamed mid-turn)
+            const returnedText = (result.messages || []).find((m: any) => m.role === 'assistant' && m.content)?.content;
+            const finalText = (returnedText || fullText || result.messages?.[0]?.content || '') as string;
+            let savedAssistantId: string | undefined;
             if (finalText) {
-              await prisma.message.create({
+              const savedAssistant = await prisma.message.create({
                 data: {
                   chatId: targetChatId!,
                   agentId,
@@ -105,9 +109,14 @@ export async function POST(request: NextRequest) {
                   contentType: 'TEXT' as any,
                 },
               });
+              savedAssistantId = savedAssistant.id;
+              await prisma.chat.update({
+                where: { id: targetChatId! },
+                data: { updatedAt: new Date() },
+              }).catch(() => {});
             }
 
-            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', chatId: targetChatId, agentId, content: finalText, model: result.model, provider: result.provider })}\n\n`));
+            controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'done', chatId: targetChatId, agentId, messageId: savedAssistantId, userMessageId: savedUserMessage.id, content: finalText, model: result.model, provider: result.provider })}\n\n`));
           } catch (err) {
             const msg = err instanceof Error ? err.message : 'Execution failed';
             controller.enqueue(encoder.encode(`data: ${JSON.stringify({ type: 'error', error: msg })}\n\n`));
@@ -134,9 +143,10 @@ export async function POST(request: NextRequest) {
       { forceAgentId: agent.id, preferredModel: request.headers.get('x-ai-model') || undefined }
     );
 
+    let savedAssistantId: string | undefined;
     if (result.messages) {
       for (const msg of result.messages) {
-        await prisma.message.create({
+        const created = await prisma.message.create({
           data: {
             chatId: targetChatId!,
             agentId: result.agent === 'default' ? undefined : agentId,
@@ -145,12 +155,15 @@ export async function POST(request: NextRequest) {
             contentType: 'TEXT' as any,
           },
         });
+        if (!savedAssistantId) savedAssistantId = created.id;
       }
     }
 
     return Response.json({
       chatId: targetChatId,
       agentId,
+      userMessageId: savedUserMessage.id,
+      messageId: savedAssistantId,
       messages: result.messages,
       agent: result.agent,
     });

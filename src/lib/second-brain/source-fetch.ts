@@ -43,6 +43,10 @@ export async function fetchUrlText(url: string): Promise<string> {
   if (!['http:', 'https:'].includes(parsed.protocol)) {
     throw new Error('Only http and https URLs are supported');
   }
+  const host = parsed.hostname.toLowerCase();
+  if (host.startsWith('169.254.') || host === '0.0.0.0' || host === '[::]' || host.endsWith('.metadata.google.internal')) {
+    throw new Error('This URL host is not allowed');
+  }
 
   const response = await fetch(parsed.toString(), {
     headers: {

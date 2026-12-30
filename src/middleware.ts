@@ -18,7 +18,9 @@ export default auth((req) => {
   }
 
   if (!isLoggedIn) {
-    return NextResponse.redirect(new URL('/auth/signin', req.nextUrl));
+    const loginUrl = new URL('/auth/signin', req.nextUrl);
+    loginUrl.searchParams.set('callbackUrl', req.nextUrl.pathname + req.nextUrl.search);
+    return NextResponse.redirect(loginUrl);
   }
 
   return NextResponse.next();

@@ -1,6 +1,15 @@
 import OpenAI from 'openai';
 import { prisma } from './prisma';
 
+export function getOllamaBaseUrl(): string {
+  const raw = process.env.OLLAMA_BASE_URL || 'http://localhost:11434';
+  return raw.replace(/\/+$/, '').replace(/\/v1$/, '');
+}
+
+export function ollamaOpenAIBaseUrl(): string {
+  return `${getOllamaBaseUrl()}/v1`;
+}
+
 export type ProviderId = 'groq' | 'openrouter' | 'together' | 'openai' | 'huggingface' | 'ollama';
 
 const PROVIDERS: Record<ProviderId, { baseURL?: string; candidates: string[] }> = {
@@ -37,8 +46,10 @@ const PROVIDERS: Record<ProviderId, { baseURL?: string; candidates: string[] }> 
     candidates: ['meta-llama/Llama-3.1-8B-Instruct', 'mistralai/Mistral-7B-Instruct-v0.3'],
   },
   ollama: {
-    baseURL: 'http://localhost:11434/v1',
-    candidates: ['llama3.1', 'mistral', 'codellama', 'phi3', 'gemma2'],
+    get baseURL() {
+      return ollamaOpenAIBaseUrl();
+    },
+    candidates: ['llama3.2:1b', 'qwen2.5:3b', 'llama3.2:3b', 'llama3.2', 'qwen2.5', 'llama3.1', 'mistral', 'gemma2', 'phi3'],
   },
 };
 
@@ -124,15 +135,24 @@ function chooseModel(
   preferredModel?: string,
   agentModel?: string
 ): string {
-  const valid = (m?: string) => !!m && (available.length === 0 || available.includes(m));
+  const matches = (m?: string) => {
+    if (!m || available.length === 0) return undefined;
+    if (available.includes(m)) return m;
+    // Match base model names (e.g. "qwen2.5" -> "qwen2.5:3b") when an exact tag isn't present.
+    const byBase = available.find((item) => item === m || item.startsWith(`${m}:`));
+    return byBase;
+  };
 
-  if (valid(preferredModel)) return preferredModel!;
-  if (valid(agentModel)) return agentModel!;
+  const pref = matches(preferredModel) || (available.length === 0 ? preferredModel : undefined);
+  if (pref) return pref;
+  const agent = matches(agentModel);
+  if (agent) return agent;
   for (const c of candidates) {
-    if (valid(c)) return c;
+    const hit = matches(c);
+    if (hit) return hit;
   }
   if (available.length > 0) return available[0];
-  return candidates[0] || 'gpt-4o-mini';
+  return preferredModel || candidates[0] || 'gpt-4o-mini';
 }
 
 export async function getAIClient(userId?: string, agentModel?: string, preferredModel?: string): Promise<AIClient> {
@@ -168,19 +188,37 @@ export async function getAIClient(userId?: string, agentModel?: string, preferre
 
   if (selectedProvider) {
     const spec = PROVIDERS[selectedProvider];
+    const baseURL = selectedProvider === 'ollama' ? ollamaOpenAIBaseUrl() : spec.baseURL;
     const client = new OpenAI({
       apiKey: selectedKey,
-      ...(spec.baseURL ? { baseURL: spec.baseURL } : {}),
+      ...(baseURL ? { baseURL } : {}),
+      timeout: 120000,
     });
-    const cacheKey = `${selectedProvider}:${selectedKey.slice(-8)}`;
+    const cacheKey = `${selectedProvider}:${baseURL || selectedKey.slice(-8)}`;
     const available = await listAvailableModels(client, cacheKey);
-    const model = chooseModel(available, spec.candidates, preferredModel, selectedProvider === 'openai' ? agentModel : undefined);
+    const model = chooseModel(
+      available,
+      spec.candidates,
+      preferredModel || (selectedProvider === 'ollama' ? process.env.OLLAMA_MODEL : undefined),
+      selectedProvider === 'openai' ? agentModel : undefined,
+    );
     return { client, model, provider: selectedProvider };
   }
 
   const envKey = process.env.OPENAI_API_KEY;
   if (!isUsableKey(envKey)) {
-    throw new Error('No AI provider key configured. Add a free provider key (e.g. Groq or OpenRouter) in Settings → AI Providers.');
+    // Fall back to a locally running Ollama instance so AI works out of the box without API keys.
+    const ollamaClient = new OpenAI({ apiKey: 'ollama', baseURL: ollamaOpenAIBaseUrl(), timeout: 5000 });
+    const localModels = await listAvailableModels(ollamaClient, `ollama-local:${ollamaOpenAIBaseUrl()}`);
+    if (localModels.length > 0) {
+      const model = chooseModel(
+        localModels,
+        PROVIDERS.ollama.candidates,
+        preferredModel || process.env.OLLAMA_MODEL,
+      );
+      return { client: ollamaClient, model, provider: 'ollama' };
+    }
+    throw new Error('No AI provider available. Start Ollama locally (http://localhost:11434) or add a provider key in Settings → AI Providers.');
   }
 
   const client = new OpenAI({

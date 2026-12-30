@@ -15,7 +15,7 @@ export async function POST(request: Request) {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const body = (await request.json().catch(() => null)) as any;
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const sourceType = String(body?.sourceType || 'CONCEPT').toUpperCase();
     const targetType = String(body?.targetType || 'CONCEPT').toUpperCase();
     const sourceId = String(body?.sourceId || '');
@@ -26,7 +26,9 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: 'Invalid link type' }, { status: 400 });
     }
     if (!sourceId || !targetId) return NextResponse.json({ error: 'sourceId and targetId are required' }, { status: 400 });
-    if (sourceId === targetId) return NextResponse.json({ error: 'Cannot link a node to itself' }, { status: 400 });
+    if (sourceType === targetType && sourceId === targetId) {
+      return NextResponse.json({ error: 'Cannot link a node to itself' }, { status: 400 });
+    }
 
     const [source, target] = await Promise.all([
       getNode(sourceType, sourceId, user.id),
@@ -37,10 +39,31 @@ export async function POST(request: Request) {
     const link = await addLink(user.id, sourceType, sourceId, targetType, targetId, relation);
     if (!link) return NextResponse.json({ error: 'Cannot link a node to itself' }, { status: 400 });
 
-    await logEvent(user.id, 'link_created', `Linked ${source.title} → ${target.title}`, relation);
+    await logEvent(user.id, 'link_created', `Linked ${source.title} ↔ ${target.title}`, relation);
     return NextResponse.json(link, { status: 201 });
   } catch (error) {
     console.error('Create link error:', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
+  }
+}
+
+export async function PATCH(request: Request) {
+  try {
+    const user = await getCurrentUser();
+    if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
+    const id = String(body?.id || '');
+    const relation = String(body?.relation || '').trim().slice(0, 60);
+    if (!id || !relation) return NextResponse.json({ error: 'id and relation are required' }, { status: 400 });
+
+    const existing = await prisma.secondBrainLink.findFirst({ where: { id, userId: user.id } });
+    if (!existing) return NextResponse.json({ error: 'Not found' }, { status: 404 });
+
+    const updated = await prisma.secondBrainLink.update({ where: { id }, data: { relation } });
+    return NextResponse.json(updated);
+  } catch (error) {
+    console.error('Update link error:', error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

@@ -1,6 +1,6 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Sidebar } from './sidebar';
 import { ChatView } from './chat-view';
 import { ArtifactStudioView } from './artifact-studio-view';
@@ -9,7 +9,11 @@ import { SecondBrain } from './second-brain';
 import { SkillsView } from './skills-view';
 import { AgentsView } from './agents-view';
 import { AiToolsView } from './ai-tools-view';
+import { VisionControlView } from './vision-control-view';
+import { OrchestratorSettingsView } from './orchestrator-settings-view';
 import { cn } from '@/lib/utils';
+import { DashboardHome } from './dashboard-home';
+import { DocsView } from './docs-view';
 
 const Icons = {
   MessageSquare: (
@@ -244,18 +248,67 @@ const Icons = {
 };
 
 export function Dashboard() {
-  const [activeView, setActiveView] = useState<'dashboard' | 'tools' | 'chats' | 'artifacts' | 'agents' | 'teams' | 'brain' | 'settings' | 'docs' | 'skills'>('dashboard');
+  const VIEW_IDS = ['dashboard', 'docs', 'chats', 'artifacts', 'tools', 'skills', 'agents', 'brain', 'teams', 'settings', 'vision', 'orchestrator'] as const;
+  type ViewId = (typeof VIEW_IDS)[number];
+  const [activeView, setActiveView] = useState<ViewId>('dashboard');
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [selectedChatId, setSelectedChatId] = useState<string | null>(null);
   const [selectedArtifactId, setSelectedArtifactId] = useState<string | null>(null);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [userName, setUserName] = useState('');
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/user')
+      .then(res => (res.ok ? res.json() : null))
+      .then(data => {
+        if (!cancelled && data?.user?.name) setUserName(data.user.name);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const navigate = useCallback((view: string, targetId?: string) => {
+    const next = (VIEW_IDS as readonly string[]).includes(view) ? (view as ViewId) : 'dashboard';
+    setActiveView(next);
+    if (next === 'chats' && targetId) setSelectedChatId(targetId);
+    if (next === 'artifacts' && targetId) setSelectedArtifactId(targetId);
+    const url = new URL(window.location.href);
+    url.searchParams.set('view', next);
+    if (next === 'chats' && targetId) url.searchParams.set('chat', targetId);
+    else url.searchParams.delete('chat');
+    if (next === 'artifacts' && targetId) url.searchParams.set('artifact', targetId);
+    else url.searchParams.delete('artifact');
+    window.history.pushState(null, '', url);
+  }, []);
+
+  useEffect(() => {
+    const applyUrlState = () => {
+      const params = new URLSearchParams(window.location.search);
+      const view = params.get('view');
+      if (view && (VIEW_IDS as readonly string[]).includes(view)) {
+        setActiveView(view as ViewId);
+        const chatId = params.get('chat');
+        const artifactId = params.get('artifact');
+        setSelectedChatId(view === 'chats' && chatId ? chatId : null);
+        setSelectedArtifactId(view === 'artifacts' && artifactId ? artifactId : null);
+      } else {
+        setActiveView('dashboard');
+        setSelectedChatId(null);
+        setSelectedArtifactId(null);
+      }
+    };
+    applyUrlState();
+    window.addEventListener('popstate', applyUrlState);
+    return () => window.removeEventListener('popstate', applyUrlState);
+  }, []);
 
   useEffect(() => {
     const onNavigate = (e: Event) => {
       const detail = (e as CustomEvent).detail || {};
-      if (detail.view) setActiveView(detail.view as any);
-      if (detail.view === 'chats' && detail.targetId) setSelectedChatId(detail.targetId);
-      if (detail.view === 'artifacts' && detail.targetId) setSelectedArtifactId(detail.targetId);
+      navigate(String(detail.view || 'dashboard'), detail.targetId ? String(detail.targetId) : undefined);
     };
     const onRefresh = () => setRefreshKey(k => k + 1);
     window.addEventListener('teamily:navigate', onNavigate);
@@ -264,7 +317,7 @@ export function Dashboard() {
       window.removeEventListener('teamily:navigate', onNavigate);
       window.removeEventListener('teamily:refresh', onRefresh);
     };
-  }, []);
+  }, [navigate]);
 
   const navigation = [
     { id: 'dashboard', label: 'Dashboard', icon: Icons.Home, count: 0 },
@@ -274,9 +327,11 @@ export function Dashboard() {
     { id: 'tools', label: 'AI Tools', icon: Icons.Tools, count: 0 },
     { id: 'skills', label: 'Skills', icon: Icons.Skills, count: 200 },
     { id: 'agents', label: 'Agents', icon: Icons.Bot, count: 0 },
-    { id: 'brain', label: 'Second Brain', icon: Icons.Brain, count: 9 },
+    { id: 'brain', label: 'Second Brain', icon: Icons.Brain, count: 0 },
     { id: 'teams', label: 'Teams', icon: Icons.Users, count: 0 },
     { id: 'settings', label: 'Settings', icon: Icons.Settings, count: 0 },
+    { id: 'vision', label: 'Vision', icon: Icons.Eye, count: 0 },
+    { id: 'orchestrator', label: 'Orchestrator', icon: Icons.Code, count: 0 },
   ];
 
   return (
@@ -289,7 +344,7 @@ export function Dashboard() {
           open={sidebarOpen}
           navigation={navigation}
           activeView={activeView}
-          onNavigate={(v: string) => setActiveView(v as any)}
+          onNavigate={navigate}
           onToggle={() => setSidebarOpen((v) => !v)}
         />
       </aside>
@@ -311,19 +366,22 @@ export function Dashboard() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <button onClick={() => setActiveView('docs')} className="hidden md:inline-flex px-3 py-2 rounded-xl border hover:bg-accent text-sm">Docs</button>
-            <button onClick={() => setActiveView('chats')} className="hidden md:inline-flex px-3 py-2 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-sm">New Chat</button>
-            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-primary to-violet-500 flex items-center justify-center text-primary-foreground text-sm font-medium shadow-sm">
-              U
+            <button onClick={() => navigate('docs')} className="hidden md:inline-flex px-3 py-2 rounded-xl border hover:bg-accent text-sm">Docs</button>
+            <button onClick={() => window.dispatchEvent(new CustomEvent('teamily:new-chat'))} className="hidden md:inline-flex px-3 py-2 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-sm">New Chat</button>
+            <div
+              title={userName || 'Teamily user'}
+              className="flex h-9 w-9 items-center justify-center rounded-full bg-gradient-to-br from-primary to-violet-500 text-sm font-medium text-primary-foreground shadow-sm"
+            >
+              {userName?.trim().charAt(0).toUpperCase() || 'U'}
             </div>
           </div>
         </header>
 
         <div className="flex-1 flex overflow-auto relative">
-          {activeView === 'dashboard' && <DashboardHome onNavigate={(v: string) => setActiveView(v as any)} />}
+          {activeView === 'dashboard' && <DashboardHome onNavigate={navigate} userName={userName} />}
           {activeView === 'docs' && (
-            <div className="flex-1 overflow-hidden">
-              <iframe src="/docs" className="w-full h-full border-0" title="Documentation" />
+            <div className="min-h-0 flex-1 overflow-hidden">
+              <DocsView embedded onNavigate={navigate} />
             </div>
           )}
           {activeView === 'chats' && (
@@ -342,6 +400,8 @@ export function Dashboard() {
           {activeView === 'brain' && <SecondBrain key={`brain-${refreshKey}`} />}
           {activeView === 'teams' && <TeamsView key={`teams-${refreshKey}`} />}
           {activeView === 'settings' && <SettingsView key={`settings-${refreshKey}`} />}
+          {activeView === 'vision' && <VisionControlView key={`vision-${refreshKey}`} />}
+          {activeView === 'orchestrator' && <OrchestratorSettingsView key={`orchestrator-${refreshKey}`} />}
         </div>
       </main>
     </div>
@@ -460,158 +520,3 @@ function TeamsView() {
 }
 
 
-function DashboardHome({ onNavigate }: { onNavigate: (view: string) => void }) {
-  const [stats, setStats] = useState([
-    { label: 'Active Chats', value: '—', icon: '💬', color: 'from-blue-500/15 to-blue-500/5 text-blue-600' },
-    { label: 'Artifacts', value: '—', icon: '📄', color: 'from-emerald-500/15 to-emerald-500/5 text-emerald-600' },
-    { label: 'Memories', value: '—', icon: '🧠', color: 'from-violet-500/15 to-violet-500/5 text-violet-600' },
-    { label: 'AI Agents', value: '—', icon: '🤖', color: 'from-orange-500/15 to-orange-500/5 text-orange-600' },
-  ]);
-  const [recentActivity, setRecentActivity] = useState<any[]>([
-    { title: 'Welcome to Teamily AI', time: 'Just now', type: 'memory' },
-  ]);
-  const [loading, setLoading] = useState(true);
-
-  const load = async () => {
-    setLoading(true);
-    try {
-      const [chatsRes, artifactsRes, agentsRes, memoryRes] = await Promise.all([
-        fetch('/api/chats'), fetch('/api/artifacts'), fetch('/api/agents'), fetch('/api/memory?limit=5'),
-      ]);
-      const [chats, artifacts, agents, memories] = await Promise.all([
-        chatsRes.ok ? chatsRes.json() : [], artifactsRes.ok ? artifactsRes.json() : [],
-        agentsRes.ok ? agentsRes.json() : [], memoryRes.ok ? memoryRes.json() : [],
-      ]);
-      setStats([
-        { label: 'Active Chats', value: String(Array.isArray(chats) ? chats.length : 0), icon: '💬', color: 'from-blue-500/15 to-blue-500/5 text-blue-600' },
-        { label: 'Artifacts', value: String(Array.isArray(artifacts) ? artifacts.length : 0), icon: '📄', color: 'from-emerald-500/15 to-emerald-500/5 text-emerald-600' },
-        { label: 'Memories', value: String(Array.isArray(memories) ? memories.length : 0), icon: '🧠', color: 'from-violet-500/15 to-violet-500/5 text-violet-600' },
-        { label: 'AI Agents', value: String(Array.isArray(agents) ? agents.length : 0), icon: '🤖', color: 'from-orange-500/15 to-orange-500/5 text-orange-600' },
-      ]);
-      const activity: any[] = [];
-      if (Array.isArray(chats)) chats.slice(0, 2).forEach((c: any) => activity.push({ title: `Chat: ${c.name || 'Untitled'}`, time: new Date(c.updatedAt || Date.now()).toLocaleString(), type: 'chat' }));
-      if (Array.isArray(artifacts)) artifacts.slice(0, 2).forEach((a: any) => activity.push({ title: `Artifact: ${a.title}`, time: new Date(a.updatedAt || Date.now()).toLocaleString(), type: 'artifact' }));
-      if (Array.isArray(memories)) memories.slice(0, 2).forEach((m: any) => activity.push({ title: `Memory: ${(m.content || '').slice(0, 60)}`, time: new Date(m.createdAt || Date.now()).toLocaleString(), type: 'memory' }));
-      if (activity.length) setRecentActivity(activity.slice(0, 6));
-    } catch {} finally { setLoading(false); }
-  };
-
-  useEffect(() => { load(); }, []);
-
-  const quickActions = [
-    { label: 'Start Chat', desc: 'Message your team and agents', icon: '💬', action: () => onNavigate('chats') },
-    { label: 'Create Artifact', desc: 'Docs, code, and more', icon: '📄', action: () => onNavigate('artifacts') },
-    { label: 'AI Tools', desc: 'Firecrawl web tools & workbench', icon: '⚡', action: () => onNavigate('tools') },
-    { label: 'Run Agents', desc: 'Test and manage AI agents', icon: '🤖', action: () => onNavigate('agents') },
-    { label: 'Open Memory', desc: 'Explore your second brain', icon: '🧠', action: () => onNavigate('brain') },
-  ];
-
-  const futures = [
-    { title: 'Live Presence', desc: 'See who is online and typing in real time.', badge: 'Next' },
-    { title: 'Collaborative Editor', desc: 'Yjs-powered multi-user editing for artifacts.', badge: 'Next' },
-    { title: 'Automations', desc: 'Schedule tasks and trigger workflows automatically.', badge: 'Planned' },
-  ];
-
-  return (
-    <div className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8">
-      <div className="max-w-7xl mx-auto space-y-6">
-        <div className="relative overflow-hidden rounded-3xl border bg-card/80 backdrop-blur p-6 md:p-8 shadow-sm">
-          <div className="absolute inset-0 bg-gradient-to-r from-primary/10 via-violet-500/10 to-fuchsia-500/10" />
-          <div className="relative flex flex-col gap-4 md:flex-row md:items-end md:justify-between">
-            <div>
-              <div className="inline-flex items-center gap-2 rounded-full border bg-background/70 px-3 py-1 text-xs text-muted-foreground mb-3">
-                <span className="w-2 h-2 rounded-full bg-emerald-500" /> Workspace live
-              </div>
-              <h2 className="text-3xl font-bold tracking-tight mb-2">Welcome back 👋</h2>
-              <p className="text-muted-foreground max-w-2xl">Your AI team workspace is ready. Chat with agents, build artifacts, and grow your team memory from one modern dashboard.</p>
-            </div>
-            <div className="flex gap-2">
-              <button onClick={load} className="px-4 py-2 rounded-xl border bg-background hover:bg-accent text-sm">{loading ? 'Refreshing...' : 'Refresh'}</button>
-              <button onClick={() => onNavigate('settings')} className="px-4 py-2 rounded-xl bg-primary text-primary-foreground hover:bg-primary/90 text-sm">Settings</button>
-            </div>
-          </div>
-        </div>
-
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {stats.map((stat, i) => (
-            <div key={i} className="bg-card/80 backdrop-blur border rounded-2xl p-4 hover:shadow-md transition-all hover:-translate-y-0.5">
-              <div className="flex items-center justify-between mb-3">
-                <div className={`w-10 h-10 rounded-xl bg-gradient-to-br ${stat.color} flex items-center justify-center text-lg`}>{stat.icon}</div>
-                <span className="text-xs text-muted-foreground">Live</span>
-              </div>
-              <p className="text-2xl font-bold">{stat.value}</p>
-              <p className="text-sm text-muted-foreground">{stat.label}</p>
-            </div>
-          ))}
-        </div>
-
-        <div className="grid gap-6 xl:grid-cols-[1.4fr_1fr]">
-          <div className="bg-card/80 backdrop-blur border rounded-2xl p-5">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="font-semibold text-lg">Quick Actions</h3>
-                <p className="text-sm text-muted-foreground">Jump into the most used areas</p>
-              </div>
-            </div>
-            <div className="grid sm:grid-cols-2 gap-3">
-              {quickActions.map((action, i) => (
-                <button key={i} onClick={action.action} className="group text-left p-4 rounded-2xl border bg-background hover:bg-accent/40 hover:border-primary/30 transition-all">
-                  <div className="flex items-start gap-3">
-                    <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center text-lg">{action.icon}</div>
-                    <div>
-                      <div className="font-medium group-hover:text-primary transition-colors">{action.label}</div>
-                      <div className="text-sm text-muted-foreground">{action.desc}</div>
-                    </div>
-                  </div>
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div className="bg-card/80 backdrop-blur border rounded-2xl p-5">
-            <div className="flex items-center justify-between mb-4">
-              <div>
-                <h3 className="font-semibold text-lg">Recent Activity</h3>
-                <p className="text-sm text-muted-foreground">Latest updates from your workspace</p>
-              </div>
-            </div>
-            <div className="space-y-3">
-              {recentActivity.map((item, i) => (
-                <div key={i} className="flex items-start gap-3 p-3 rounded-xl hover:bg-muted/50 transition-colors">
-                  <div className="w-9 h-9 rounded-xl bg-muted flex items-center justify-center text-sm">
-                    {item.type === 'chat' ? '💬' : item.type === 'artifact' ? '📄' : item.type === 'agent' ? '🤖' : item.type === 'team' ? '👥' : '🧠'}
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-medium truncate">{item.title}</p>
-                    <p className="text-xs text-muted-foreground">{item.time}</p>
-                  </div>
-                </div>
-              ))}
-            </div>
-          </div>
-        </div>
-
-        <div className="bg-card/80 backdrop-blur border rounded-2xl p-5">
-          <div className="flex items-center justify-between mb-4">
-            <div>
-              <h3 className="font-semibold text-lg">Futures & Coming Next</h3>
-              <p className="text-sm text-muted-foreground">Upcoming improvements planned for Teamily AI</p>
-            </div>
-            <button onClick={() => onNavigate('docs')} className="text-sm text-primary hover:underline">View roadmap</button>
-          </div>
-          <div className="grid gap-3 md:grid-cols-3">
-            {futures.map((f) => (
-              <div key={f.title} className="rounded-2xl border bg-gradient-to-b from-muted/30 to-background p-4">
-                <div className="flex items-center justify-between mb-2">
-                  <h4 className="font-medium">{f.title}</h4>
-                  <span className={`text-[10px] px-2 py-1 rounded-full border ${f.badge === 'Next' ? 'bg-amber-50 text-amber-700 border-amber-200' : 'bg-blue-50 text-blue-700 border-blue-200'}`}>{f.badge}</span>
-                </div>
-                <p className="text-sm text-muted-foreground">{f.desc}</p>
-              </div>
-            ))}
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}

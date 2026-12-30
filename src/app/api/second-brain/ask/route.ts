@@ -1,155 +1,321 @@
 import { NextResponse } from 'next/server';
 import { prisma } from '@/lib/prisma';
 import { getCurrentUser } from '@/lib/auth';
-import { getAIClient } from '@/lib/ai-client';
 import { logEvent } from '@/lib/second-brain/service';
+import { chatCompletion, streamChatCompletion } from '@/lib/second-brain/llm';
+import { embedOne, cosineSimilarity, toVector, ensureConceptEmbeddings, ensureSourceEmbeddings, keywordMatchScore } from '@/lib/second-brain/embeddings';
+import { extractiveAnswer } from '@/lib/second-brain/nlp';
 
-const STOPWORDS = new Set([
-  'the', 'and', 'for', 'with', 'from', 'that', 'this', 'are', 'was', 'were', 'how', 'why',
-  'what', 'when', 'where', 'who', 'can', 'could', 'should', 'would', 'about', 'into',
-  'your', 'explain', 'give', 'relate', 'related', 'everything', 'thing', 'things',
-]);
+export const maxDuration = 300;
 
-function tokenize(question: string): string[] {
-  return [...new Set(
-    (question.toLowerCase().match(/[a-z0-9]+/g) || []).filter((token) => token.length > 2 && !STOPWORDS.has(token)),
-  )];
-}
-
-function scoreConcept(concept: {
+interface RetrievedConcept {
+  id: string;
   title: string;
+  type: string;
+  domain: string | null;
+  tags: string[];
   definition: string | null;
   body: string | null;
   summary: string | null;
-  domain: string | null;
-  tags: string[];
-}, tokens: string[]): number {
-  const title = concept.title.toLowerCase();
-  const domain = (concept.domain || '').toLowerCase();
-  const tags = concept.tags.map((tag) => tag.toLowerCase()).join(' ');
-  const definition = (concept.definition || '').toLowerCase();
-  const body = (concept.body || '').slice(0, 6000).toLowerCase();
-  let score = 0;
-  for (const token of tokens) {
-    if (title.includes(token)) score += 10;
-    if (domain === token) score += 6;
-    if (tags.split(/\s+/).includes(token)) score += 6;
-    if (definition.includes(token)) score += 3;
-    if (body.includes(token)) score += 1;
-  }
-  return score;
+  relevance: number;
+  score: number;
 }
 
-function scoreSource(source: {
+interface RetrievedSource {
+  id: string;
   title: string;
-  summary: string | null;
-  keyTakeaways: string | null;
   type: string;
   author: string | null;
+  url: string | null;
+  summary: string | null;
+  keyTakeaways: string | null;
   tags: string[];
-}, tokens: string[]): number {
-  const title = source.title.toLowerCase();
-  const summary = (source.summary || '').toLowerCase();
-  const takeaways = (source.keyTakeaways || '').toLowerCase();
-  const tags = source.tags.join(' ').toLowerCase();
-  let score = 0;
-  for (const token of tokens) {
-    if (title.includes(token)) score += 10;
-    if (tags.split(/\s+/).includes(token)) score += 6;
-    if (summary.includes(token)) score += 3;
-    if (takeaways.includes(token)) score += 2;
+  relevance: number;
+  score: number;
+}
+
+async function retrieveContext(
+  userId: string,
+  question: string,
+  scope: 'all' | 'concepts' | 'sources',
+  conceptLimit = 8,
+  sourceLimit = 4,
+): Promise<{ concepts: RetrievedConcept[]; sources: RetrievedSource[] }> {
+  const [conceptRows, sourceRows, links, queryVector] = await Promise.all([
+    scope === 'sources'
+      ? Promise.resolve([])
+      : prisma.secondBrainConcept.findMany({
+          where: { userId },
+          orderBy: { updatedAt: 'desc' },
+          take: 1000,
+        }),
+    scope === 'concepts'
+      ? Promise.resolve([])
+      : prisma.secondBrainSource.findMany({
+          where: { userId },
+          orderBy: { createdAt: 'desc' },
+          take: 500,
+          select: {
+            id: true, title: true, type: true, author: true, url: true, summary: true, keyTakeaways: true,
+            tags: true, domains: true, status: true, content: true, embedding: true,
+          },
+        }),
+    prisma.secondBrainLink.findMany({ where: { userId }, select: { sourceType: true, sourceId: true, targetType: true, targetId: true } }),
+    embedOne(question),
+  ]);
+
+  const conceptVectors = await ensureConceptEmbeddings(conceptRows);
+  const sourceVectors = await ensureSourceEmbeddings(sourceRows);
+
+  const semScore = (vec?: number[] | null) => {
+    if (!queryVector || !vec) return null;
+    const sim = cosineSimilarity(queryVector, vec);
+    return Math.min(1, Math.max(0, (sim - 0.15) / 0.65));
+  };
+
+  const rawConcepts = conceptRows.map((c) => {
+    const kw = Math.min(1, keywordMatchScore(question, `${c.title} ${c.title} ${c.title} ${c.tags.join(' ')} ${c.domain || ''} ${c.definition || ''} ${(c.body || '').slice(0, 5000)}`));
+    const sem = semScore(conceptVectors.get(c.id));
+    const score = sem !== null ? 0.68 * sem + 0.32 * kw : kw;
+    return { c, score };
+  });
+  rawConcepts.sort((a, b) => b.score - a.score);
+
+  // 1-hop graph expansion: give a small boost to concepts directly linked to strong hits.
+  const topIds = new Set(rawConcepts.filter((x) => x.score > 0.12).slice(0, 4).map((x) => x.c.id));
+  const neighborIds = new Map<string, number>();
+  if (topIds.size) {
+    for (const l of links) {
+      if (l.sourceType === 'CONCEPT' && l.targetType === 'CONCEPT') {
+        if (topIds.has(l.sourceId) && !topIds.has(l.targetId)) neighborIds.set(l.targetId, (neighborIds.get(l.targetId) || 0) + 0.05);
+        if (topIds.has(l.targetId) && !topIds.has(l.sourceId)) neighborIds.set(l.sourceId, (neighborIds.get(l.sourceId) || 0) + 0.05);
+      }
+    }
   }
-  return score;
+
+  const finalConcepts = rawConcepts
+    .map(({ c, score }) => ({ c, score: Math.min(1, score + (neighborIds.get(c.id) || 0)) }))
+    .sort((a, b) => b.score - a.score)
+    .filter((x) => x.score > 0.04)
+    .slice(0, conceptLimit)
+    .map(({ c, score }) => ({
+      id: c.id,
+      title: c.title,
+      type: c.type,
+      domain: c.domain,
+      tags: c.tags,
+      definition: c.definition,
+      body: c.body,
+      summary: c.summary,
+      relevance: Math.min(100, Math.round((score / 0.6) * 100)),
+      score,
+    }));
+
+  const rawSources = sourceRows.map((s) => {
+    const kw = Math.min(1, keywordMatchScore(question, `${s.title} ${s.title} ${s.author || ''} ${s.tags.join(' ')} ${(s.summary || '')} ${(s.keyTakeaways || '')} ${(s.content || '').slice(0, 4000)}`));
+    const sem = semScore(sourceVectors.get(s.id));
+    const score = sem !== null ? 0.68 * sem + 0.32 * kw : kw;
+    return { s, score };
+  });
+  rawSources.sort((a, b) => b.score - a.score);
+
+  const finalSources = rawSources
+    .filter((x) => x.score > 0.04)
+    .slice(0, sourceLimit)
+    .map(({ s, score }) => ({
+      id: s.id,
+      title: s.title,
+      type: s.type,
+      author: s.author,
+      url: s.url,
+      summary: s.summary,
+      keyTakeaways: s.keyTakeaways,
+      tags: s.tags,
+      relevance: Math.min(100, Math.round((score / 0.6) * 100)),
+      score,
+    }));
+
+  return { concepts: finalConcepts, sources: finalSources };
 }
 
-function buildContext(concepts: { id: string; title: string; domain: string | null; tags: string[]; definition: string | null; body: string | null }[], sources: { id: string; title: string; type: string; author: string | null; url: string | null; summary: string | null; keyTakeaways: string | null; tags: string[] }[]) {
-  const conceptBlocks = concepts.map((concept) => [
-    `### ${concept.title}`,
-    `Domain: ${concept.domain || 'general'} · Tags: ${concept.tags.join(', ') || 'none'}`,
-    `Definition: ${concept.definition || concept.body?.slice(0, 500) || 'No definition'}`,
-    '',
-    (concept.body || '').slice(0, 6000),
-  ].join('\n'));
+function buildLLMContext(concepts: RetrievedConcept[], sources: RetrievedSource[]): string {
+  const blocks: string[] = [];
+  let budget = 7000;
 
-  const sourceBlocks = sources.map((source) => [
-    `### ${source.title} (${source.type})${source.author ? ` — ${source.author}` : ''}`,
-    source.url ? `URL: ${source.url}` : null,
-    `Summary: ${source.summary || 'No summary'}`,
-    source.keyTakeaways ? `Key takeaways:\n${source.keyTakeaways}` : null,
-    `Tags: ${source.tags.join(', ') || 'none'}`,
-  ].filter((line): line is string => !!line).join('\n'));
+  for (const c of concepts.slice(0, 6)) {
+    const block = `### CONCEPT: ${c.title}${c.domain ? ` (${c.domain})` : ''}\nDefinition: ${c.definition || c.summary || ''}\nDetails:\n${(c.body || '').slice(0, 850)}`;
+    if (budget - block.length < 0) break;
+    blocks.push(block);
+    budget -= block.length;
+  }
 
-  return [`# Concepts`, '', conceptBlocks.join('\n\n'), '', `# Sources`, '', sourceBlocks.join('\n\n')].join('\n').slice(0, 40000);
+  for (const s of sources.slice(0, 3)) {
+    const block = `### SOURCE: ${s.title} (${s.type}${s.author ? `, ${s.author}` : ''})\nSummary: ${s.summary || 'None'}\nTakeaways: ${(s.keyTakeaways || '').slice(0, 700)}`;
+    if (budget - block.length < 0) break;
+    blocks.push(block);
+    budget -= block.length;
+  }
+
+  return blocks.join('\n\n---\n\n') || '(No matching notes in the vault)';
 }
+
+const ASK_SYSTEM_PROMPT = `You are the user's personal Second Brain assistant. Answer the user's question by synthesizing their knowledge vault notes provided below.
+
+Rules:
+- Ground your answer in the provided concepts and sources. Use clear markdown (short intro, ### subheadings or bold lead-ins, concise bullet points).
+- Cite notes inline using exact titles in double brackets, e.g. [[Spaced Repetition]] for concepts and sources you used.
+- Connect ideas across notes when relevant ("This connects to [[X]] because...").
+- Be concise and practical (around 250-400 words unless asked for depth). No filler.
+- If the vault notes don't contain enough information to answer, say so briefly in one sentence, then either answer from general knowledge clearly labeled as outside the vault or suggest what to ingest.
+- Never invent [[Citations]] for notes that are not in the provided context.`;
 
 export async function POST(request: Request) {
   try {
     const user = await getCurrentUser();
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
 
-    const body = (await request.json().catch(() => null)) as any;
+    const body = (await request.json().catch(() => null)) as Record<string, unknown> | null;
     const question = typeof body?.question === 'string' ? body.question.trim() : '';
     if (!question) return NextResponse.json({ error: 'Question is required' }, { status: 400 });
-    if (question.length > 2000) return NextResponse.json({ error: 'Question is too long' }, { status: 400 });
 
-    const tokens = tokenize(question);
-    const [concepts, sources] = await Promise.all([
-      prisma.secondBrainConcept.findMany({ where: { userId: user.id }, take: 250 }),
-      prisma.secondBrainSource.findMany({
-        where: { userId: user.id },
-        take: 150,
-        select: { id: true, title: true, type: true, author: true, url: true, summary: true, keyTakeaways: true, tags: true },
-      }),
-    ]);
+    const scope = body?.scope === 'concepts' || body?.scope === 'sources' ? body.scope : 'all';
+    const mode = body?.mode === 'instant' ? 'instant' : 'ai';
+    const stream = body?.stream !== false;
+    const model = typeof body?.model === 'string' && body.model.trim() ? body.model.trim() : undefined;
+    const history = Array.isArray(body?.history)
+      ? (body.history as { role?: unknown; content?: unknown }[])
+          .filter((h) => (h?.role === 'user' || h?.role === 'assistant') && typeof h?.content === 'string')
+          .slice(-6)
+          .map((h) => ({ role: h.role as 'user' | 'assistant', content: String(h.content).slice(0, 1600) }))
+      : [];
 
-    const rankedConcepts = concepts
-      .map((concept) => ({ concept, score: scoreConcept(concept, tokens) }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 12)
-      .map((entry) => entry.concept);
+    const { concepts, sources } = await retrieveContext(user.id, question, scope);
+    const instantAnswer = extractiveAnswer(question, concepts, sources);
 
-    const rankedSources = sources
-      .map((source) => ({ source, score: scoreSource(source, tokens) }))
-      .sort((a, b) => b.score - a.score)
-      .slice(0, 5)
-      .map((entry) => entry.source);
-
-    const bestScore = Math.max(0, ...concepts.map((concept) => scoreConcept(concept, tokens)), ...sources.map((source) => scoreSource(source, tokens)));
-
-    if (!tokens.length || bestScore === 0) {
-      const answer = `I don't have any notes in your second brain that match "${question}". Try a more specific question, or ingest a source (book, article, note) first.`;
-      await logEvent(user.id, 'query', `Asked: ${question}`, 'No relevant context found');
-      return NextResponse.json({ answer, concepts: [], sources: [], usedConcepts: 0, usedSources: 0 });
+    if (!stream) {
+      if (mode === 'instant') {
+        return NextResponse.json({ answer: instantAnswer, concepts, sources, provider: 'instant', model: 'extractive+embeddings', modeUsed: 'instant' });
+      }
+      try {
+        const messages = [
+          { role: 'system' as const, content: ASK_SYSTEM_PROMPT },
+          ...history,
+          { role: 'user' as const, content: `VAULT CONTEXT:\n${buildLLMContext(concepts, sources)}\n\n---\nUSER QUESTION: ${question}` },
+        ];
+        const result = await chatCompletion({ userId: user.id, messages, model, temperature: 0.3, maxTokens: 650, timeoutMs: 170000 });
+        await logEvent(user.id, 'query', `Asked: ${question.slice(0, 100)}`, `${concepts.length} concepts, ${sources.length} sources · ${result.model}`).catch(() => null);
+        return NextResponse.json({ answer: result.text, concepts, sources, provider: result.provider, model: result.model, modeUsed: 'ai' });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'LLM unavailable';
+        return NextResponse.json({
+          answer: `${instantAnswer}\n\n> *Note: Local LLM was unavailable (${message.slice(0, 120)}), so this answer uses instant semantic synthesis.*`,
+          concepts,
+          sources,
+          provider: 'instant',
+          model: 'extractive+embeddings',
+          modeUsed: 'instant',
+        });
+      }
     }
 
-    const context = buildContext(rankedConcepts, rankedSources);
-    const ai = await getAIClient(user.id);
-    const completion = await ai.client.chat.completions.create({
-      model: ai.model,
-      temperature: 0.4,
-      max_tokens: 1800,
-      messages: [
-        {
-          role: 'system',
-          content: `You are the user's second brain. Answer using ONLY the supplied context. Cite concepts as [[Concept Title]] and sources as [Source Title](URL) when a URL exists, otherwise [[Source Title]]. If the context does not contain the answer, say plainly that it is not in the second brain and suggest what to add. Be concise but substantive, using short sections or bullets where helpful. Do not use outside knowledge.`,
-        },
-        { role: 'user', content: `Question: ${question}\n\nContext:\n${context}` },
-      ],
+    const encoder = new TextEncoder();
+    const writable = new ReadableStream<Uint8Array>({
+      async start(controller) {
+        let closed = false;
+        const send = (obj: Record<string, unknown>) => {
+          if (closed) return;
+          try {
+            controller.enqueue(encoder.encode(`${JSON.stringify(obj)}\n`));
+          } catch {
+            closed = true;
+          }
+        };
+
+        send({ type: 'meta', concepts, sources, mode: mode === 'ai' ? 'ai' : 'instant' });
+
+        if (mode === 'instant') {
+          send({ type: 'delta', text: instantAnswer });
+          send({ type: 'done', provider: 'instant', model: 'extractive+embeddings', modeUsed: 'instant' });
+          controller.close();
+          logEvent(user.id, 'query', `Asked: ${question.slice(0, 100)}`, `${concepts.length} concepts, ${sources.length} sources · instant`).catch(() => null);
+          return;
+        }
+
+        let emittedAny = false;
+        let provider = 'ollama';
+        let usedModel = model || '';
+        const contextBlock = buildLLMContext(concepts, sources);
+        const messages: { role: 'system' | 'user' | 'assistant'; content: string }[] = [
+          { role: 'system', content: ASK_SYSTEM_PROMPT },
+          ...history,
+          { role: 'user', content: `VAULT CONTEXT:\n${contextBlock}\n\n---\nUSER QUESTION: ${question}` },
+        ];
+
+        try {
+          const gen = streamChatCompletion({
+            userId: user.id,
+            messages,
+            model,
+            temperature: 0.3,
+            maxTokens: 650,
+            timeoutMs: 180000,
+            signal: request.signal,
+          });
+          for await (const part of gen) {
+            if (request.signal.aborted || closed) break;
+            if (part.type === 'meta') {
+              provider = part.provider;
+              usedModel = part.model;
+              send({ type: 'provider', provider: part.provider, model: part.model });
+            } else if (part.text) {
+              emittedAny = true;
+              send({ type: 'delta', text: part.text });
+            }
+          }
+          if (!emittedAny && !request.signal.aborted) {
+            throw new Error('Model returned an empty answer');
+          }
+          if (!request.signal.aborted && !closed) {
+            send({ type: 'done', provider, model: usedModel, modeUsed: 'ai' });
+            logEvent(user.id, 'query', `Asked: ${question.slice(0, 100)}`, `${concepts.length} concepts, ${sources.length} sources · ${usedModel}`).catch(() => null);
+          }
+        } catch (error) {
+          if (request.signal.aborted) {
+            closed = true;
+            return;
+          }
+          const reason = error instanceof Error ? error.message : 'LLM error';
+          if (!emittedAny) {
+            send({ type: 'fallback', notice: `LLM unavailable (${reason.slice(0, 110)}) — showing instant semantic synthesis.` });
+            send({ type: 'delta', text: instantAnswer });
+            send({ type: 'done', provider: 'instant', model: 'extractive+embeddings', modeUsed: 'instant' });
+            logEvent(user.id, 'query', `Asked: ${question.slice(0, 100)}`, `Instant fallback · ${reason.slice(0, 80)}`).catch(() => null);
+          } else {
+            send({ type: 'delta', text: '\n\n*[Generation interrupted — partial answer above.]*' });
+            send({ type: 'done', provider, model: usedModel, modeUsed: 'ai', interrupted: true });
+          }
+        } finally {
+          if (!closed) {
+            closed = true;
+            try {
+              controller.close();
+            } catch {
+              // Already closed by client abort
+            }
+          }
+        }
+      },
     });
 
-    const answer = completion.choices?.[0]?.message?.content?.trim() || 'I could not generate an answer from your second brain.';
-    await logEvent(user.id, 'query', `Asked: ${question}`, `Used ${rankedConcepts.length} concepts and ${rankedSources.length} sources`);
-
-    return NextResponse.json({
-      answer,
-      concepts: rankedConcepts.map((concept) => ({ id: concept.id, title: concept.title, domain: concept.domain, tags: concept.tags, importance: concept.importance })),
-      sources: rankedSources.map((source) => ({ id: source.id, title: source.title, type: source.type, author: source.author, url: source.url, summary: source.summary })),
-      usedConcepts: rankedConcepts.length,
-      usedSources: rankedSources.length,
+    return new Response(writable, {
+      headers: {
+        'Content-Type': 'application/x-ndjson; charset=utf-8',
+        'Cache-Control': 'no-cache, no-transform',
+        Connection: 'keep-alive',
+      },
     });
   } catch (error) {
-    console.error('Second brain ask error:', error);
-    const message = error instanceof Error ? error.message : 'Unknown error';
-    return NextResponse.json({ error: message }, { status: 500 });
+    console.error('Ask route error:', error);
+    return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }
